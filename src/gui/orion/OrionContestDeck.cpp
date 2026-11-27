@@ -745,17 +745,19 @@ void ContestDeck::buildUi() {
         qtcBtn_ = new QPushButton("QTC", this);
         qtcBtn_->setFocusPolicy(Qt::NoFocus);
         qtcBtn_->setVisible(false);          // WAE-family defs only
-        qtcBtn_->setToolTip("Send QTC traffic (WAE) — the To box follows "
-                            "the call you're working");
+        qtcBtn_->setToolTip("QTC traffic (WAE) — the To box follows the call "
+                            "you're working");
         connect(qtcBtn_, &QPushButton::clicked, this, [this] {
             if (contestId_ < 0) return;
-            if (!qtc_)
-                qtc_ = new QtcDialog(
-                    db_, [this](const QString& t) { keyText(t); },
-                    [this] { if (cw_) cw_->stopKeying(); }, this);
+            ensureQtc();
+            // The contact is logged BEFORE any QTC traffic (call + his number
+            // in the entry): nothing about the QTC can lose it afterwards.
+            const QString who = call_->text().trimmed().toUpper();
+            if (entryReady()) logNow();
+            qtc_->setBothWays(def_ && def_->qtcBothWays, modeNow());
             qtc_->setRigFreq(rigHz_);
             qtc_->openFor(contestId_);
-            qtc_->followCall(call_->text());
+            qtc_->followCall(who);
         });
         br->addWidget(qtcBtn_);
         auto* multBtn = new QPushButton("MULTS", this);
@@ -2084,16 +2086,47 @@ void ContestDeck::refreshScp() {
 
 // ---- refresh -------------------------------------------------------------
 
+void ContestDeck::ensureQtc() {
+    if (qtc_) return;
+    qtc_ = new QtcDialog(
+        db_, [this](const QString& t) { keyText(t); },
+        [this] { if (cw_) cw_->stopKeying(); }, this);
+    // QTC traffic only between continents (the both-ways rule).
+    qtc_->setCallCheck([this](const QString& call) {
+        if (!def_ || !def_->qtcBothWays) return QString();
+        CtyInfo ci;
+        if (!cty_ || !cty_->info(normalizeForCty(call), ci))
+            return QString("%1: no country found — QTCs need a "
+                           "station on another continent").arg(call);
+        if (ci.cont == ctx_.myCont)
+            return QString("%1 is on your continent (%2) — QTCs only "
+                           "between continents").arg(call, ci.cont);
+        return QString();
+    });
+    // The QTC window and the contact are ONE thing: Save and Cancel log
+    // the QSO sitting in the entry, so a QTC can never leave it behind.
+    qtc_->setQsoHooks([this] { return entryReady(); },
+                      [this] { logNow(); });
+}
+
+bool ContestDeck::entryReady() const {
+    if (!loggableCall(call_->text().trimmed().toUpper())) return false;
+    for (const auto& [col, edit] : edits_)
+        if (col == ExchCol::SerialR && !edit->text().trimmed().isEmpty()) return true;
+    return false;
+}
+
 void ContestDeck::refreshAll() {
     qsos_ = practiceOn() ? pracQsos_ : db_->qsos(contestId_);
     values_.clear();
     for (const ContestQso& q : qsos_) values_ << q.v;
     row_ = db_->contest(contestId_);   // serial may have moved elsewhere
-    const int qtcN = def_->hasQtc ? db_->qtcCount(contestId_) : 0;
+    const int qtcN = def_->hasQtc ? db_->qtcCount(contestId_)
+                                        + db_->qtcRcvdCount(contestId_) : 0;
     sb_ = computeScore(*def_, values_, cty_, ctx_, qtcN);
     if (sentNr_)
         sentNr_->setText(formatSerial(row_.nextSerial, def_->cutNumbers,
-                                      def_->serialPad));
+                                      def_->serialPad, cutMode()));
     const QDateTime now = QDateTime::currentDateTimeUtc();
     int pts60 = 0;
     QList<QDateTime> ts;
@@ -2130,6 +2163,14 @@ void ContestDeck::refreshAll() {
     if (lastLog_) {
         const int n = qMin(qsizetype(12), qsos_.size());
         lastLog_->setRowCount(n);
+        // QTC traffic per station (sent / received lines), shown on that QSO.
+        QHash<QString, QPair<int, int>> qtcByCall;
+        if (def_->hasQtc) {
+            for (const ContestDb::QtcRow& r : db_->qtcRows(contestId_))
+                qtcByCall[r.toCall.toUpper()].first++;
+            for (const ContestDb::QtcRcvdRow& r : db_->qtcRcvdRows(contestId_))
+                qtcByCall[r.fromCall.toUpper()].second++;
+        }
         for (int i = 0; i < n; ++i) {
             const ContestQso& q = qsos_[qsos_.size() - 1 - i];
             QStringList ex;
@@ -2144,6 +2185,16 @@ void ContestDeck::refreshAll() {
             put(0, q.tsUtc.toString("HHmm"));
             lastLog_->item(i, 0)->setData(Qt::UserRole, i);   // newest-first index
             put(1, q.v.call);
+            if (def_->hasQtc) {
+                const auto it = qtcByCall.constFind(q.v.call);
+                if (it != qtcByCall.constEnd()) {
+                    const QString m = QString("QTC ↑%1 ↓%2").arg(it->first).arg(it->second);
+                    lastLog_->item(i, 1)->setText(q.v.call + "  " + m);
+                    lastLog_->item(i, 1)->setToolTip(
+                        QString("QTC with %1: %2 sent, %3 received").arg(q.v.call)
+                            .arg(it->first).arg(it->second));
+                }
+            }
             put(2, ex.join(' '));
             put(3, QString::number(q.points));
         }
@@ -2154,6 +2205,8 @@ void ContestDeck::refreshAll() {
         QList<QDateTime> ev;
         for (const ContestQso& q : qsos_) ev << q.tsUtc;
         for (const ContestDb::QtcRow& r : db_->qtcRows(contestId_))
+            ev << r.tsUtc;
+        for (const ContestDb::QtcRcvdRow& r : db_->qtcRcvdRows(contestId_))
             ev << r.tsUtc;
         const int op = opTimeSecs(ev);
         s += QString(" · QTC %1 · op %2:%3")

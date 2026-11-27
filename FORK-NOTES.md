@@ -91,6 +91,14 @@ New files that upstream does not have (no merge risk):
   through the transmit model, an abandoned call parked as a local spot).
   Not here yet: a second CW reader on VFO B for SO2V (one reader, on the
   active slice).
+  **Sync marker (2026-11-27):** the contest core (`contest/`, the cty
+  lookup, the SNTP check), the QTC dialog and `orion_contest_test` are
+  merged up to console commit `6572735` (previous port point: `1ed7ebe`
+  for the core, `710c416` for the dialog). The deck's RTTY keying, the
+  RTTY skimmer and the console's dark dialog theme are not yet. Method:
+  three-way `git merge-file` of console base -> console HEAD onto the
+  fork's file, then include/namespace/settings fix-ups (QSettings ->
+  AppSettings under `OrionContest/`).
 - `src/core/backends/orion/rtty/` (the console's RTTY modem, src/rtty:
   ITA2, the mark/space demodulator with its pair AFC, the AFSK modulator
   and `RttyEngine`, settings under `OrionRtty/`), `src/gui/orion/OrionRttyDeck`

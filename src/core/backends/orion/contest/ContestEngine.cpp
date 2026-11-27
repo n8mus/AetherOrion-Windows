@@ -4,6 +4,10 @@
 // contest rules, log, scoring and Cabrillo are protocol, not appearance.
 #include "core/backends/orion/contest/ContestEngine.h"
 
+#include <QRegularExpression>
+
+#include "core/AppSettings.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -134,12 +138,27 @@ QString wpxPrefix(const QString& call) {
 }
 
 QString formatSerial(int n, bool cut, int pad) {
+    return formatSerial(n, cut, pad, CutMode::Full);
+}
+
+CutMode cutMode() {
+    const QString m = AppSettings::instance().value(QStringLiteral("OrionContest/cutNumbers"), "full").toString();
+    if (m == QLatin1String("leading")) return CutMode::Leading;
+    if (m == QLatin1String("off")) return CutMode::Off;
+    return CutMode::Full;
+}
+
+QString formatSerial(int n, bool cut, int pad, CutMode mode) {
     QString s = QString::number(n < 0 ? 0 : n);
     while (s.size() < pad) s.prepend('0');
-    if (cut) {
-        s.replace('0', 'T');
-        s.replace('9', 'N');
+    if (!cut || mode == CutMode::Off) return s;
+    if (mode == CutMode::Leading) {
+        int i = 0;
+        while (i < s.size() - 1 && s[i] == '0') s[i++] = 'T';
+        return s;
     }
+    s.replace('0', 'T');
+    s.replace('9', 'N');
     return s;
 }
 
@@ -210,6 +229,38 @@ QList<qint64> allocateQtc(const QList<ContestQso>& qsos,
     return out;
 }
 
+QtcParsed parseQtcText(const QString& text) {
+    QtcParsed out;
+    const QString t = text.toUpper();
+    static const QRegularExpression hdr(
+        QStringLiteral("QTC\\s*:?\\s*(\\d{1,3})\\s*/\\s*(\\d{1,2})"));
+    int from = 0;
+    auto hi = hdr.globalMatch(t);
+    while (hi.hasNext()) {             // the LAST header wins: lines follow it
+        const auto m = hi.next();
+        const int b = m.captured(1).toInt(), n = m.captured(2).toInt();
+        if (n < 1 || n > 10) continue;
+        if (b != out.block || n != out.count) from = int(m.capturedEnd());
+        out.block = b;
+        out.count = n;
+    }
+    static const QRegularExpression line(QStringLiteral(
+        "(?<![0-9A-Z/])(\\d{4})[\\s\\-]+([A-Z0-9/]{3,13})[\\s\\-]+(\\d{1,4})(?![0-9A-Z/])"));
+    const int cap = out.count > 0 ? out.count : 10;
+    auto li = line.globalMatch(t, from);
+    while (li.hasNext() && out.lines.size() < cap) {
+        const auto m = li.next();
+        const QString tm = m.captured(1), call = m.captured(2), nr = m.captured(3);
+        if (tm.left(2).toInt() > 23 || tm.mid(2).toInt() > 59) continue;
+        if (!loggableCall(call)) continue;
+        if (!out.lines.isEmpty() && out.lines.last().qTime == tm
+            && out.lines.last().qCall == call && out.lines.last().qSerial == nr)
+            continue;                  // the same line sent twice
+        out.lines.push_back({tm, call, nr});
+    }
+    return out;
+}
+
 int opTimeSecs(QList<QDateTime> events) { return opTimeSecs(std::move(events), 3600); }
 
 int opTimeSecs(QList<QDateTime> events, int breakSecs) {
@@ -248,12 +299,22 @@ QString expandMacro(QString text, const ContestDef& def,
                     const QString& sentExch, int sentSerial) {
     text.replace("{MYCALL}", ctx.myCall);
     text.replace("{HISCALL}", hisCall.trimmed().toUpper());
-    text.replace("{SNT}", def.hasRst ? QStringLiteral("5NN") : QString());
+    text.replace("{SNT}", !def.hasRst ? QString()
+                              : def.modeCategory == QLatin1String("RTTY")
+                                    ? QStringLiteral("599")
+                                    : QStringLiteral("5NN"));
     text.replace("{SENTNR}",
                  def.sentSerial
-                     ? formatSerial(sentSerial, def.cutNumbers, def.serialPad)
+                     ? formatSerial(sentSerial, def.cutNumbers, def.serialPad,
+                                    cutMode())
                      : QString());
     text.replace("{EXCH}", sentExch);
+    // The sent exchange word by word, for contests that key something
+    // in the MIDDLE of it: Sweepstakes is "nr prec CALL ck sec"
+    // (2026-11-07). A missing word keys nothing.
+    const QStringList words = sentExch.simplified().split(' ', Qt::SkipEmptyParts);
+    for (int i = 0; i < 3; ++i)
+        text.replace(QString("{EXCH%1}").arg(i + 1), words.value(i));
     // Collapse doubled spaces a blank token leaves behind — "5NN  MI"
     // keys an audible extra word gap.
     return text.simplified();

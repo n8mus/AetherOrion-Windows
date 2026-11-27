@@ -892,7 +892,11 @@ void OrionCwWindow::keyExternal(const QString& text)
         updateStatus(tr("the radio will not take CW text right now"));
         return;
     }
-    m_cwx->send(t);
+    // Trailing spaces are kept (at most two): the word gap before whatever
+    // is keyed next (QTC lines are separate messages).
+    const int gap = text.endsWith(QLatin1String("  ")) ? 2
+                  : text.endsWith(QLatin1Char(' ')) ? 1 : 0;
+    m_cwx->send(t + QString(gap, QLatin1Char(' ')));
     m_sentView->setText(t.right(60));
 }
 

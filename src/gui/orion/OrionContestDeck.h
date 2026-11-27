@@ -160,6 +160,8 @@ private:
     void execPlan(const QList<EsmAct>& plan, bool updateOnly);
     void updateEsmHint();
     void logNow();
+    void ensureQtc();                    // build the QTC dialog (lazy)
+    bool entryReady() const;             // call + his number typed in
     void wipe();                            // F12
     // Cursor to the field that needs COPY: first empty required field,
     // else the first non-RST field. Space once dumped the operator into
