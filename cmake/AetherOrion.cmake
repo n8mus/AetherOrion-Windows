@@ -151,6 +151,7 @@ else()
         target_sources(AetherSDR PRIVATE
             src/gui/orion/OrionRttyDeck.cpp
             src/gui/orion/OrionRttyDeck.h
+            src/gui/orion/OrionRttyTuneWidget.h
             src/gui/orion/OrionRttyTx.cpp
             src/gui/orion/OrionRttyTx.h
             src/gui/orion/OrionRttyUi.cpp

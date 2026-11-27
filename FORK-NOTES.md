@@ -99,9 +99,10 @@ New files that upstream does not have (no merge risk):
   (`OrionDarkDialog.h`, contest screens only). RTTY contests: the deck
   keys through `orionRttySend()` and reads `RttyEngine::textDecoded`
   (`OrionRttyUi`'s seam; `OrionContestUi` arms contest tuning once a
-  second while an RTTY contest is up). Not yet: the radio's RTTY mode
-  is not set by the deck, the RTTY skimmer, RY lines on the pan, the
-  RTTY panel's own deck changes. Method: three-way `git merge-file` of
+  second while an RTTY contest is up). The RTTY panel's deck is merged
+  too (`OrionRttyTuneWidget.h` is the bars widget the console moved out
+  of the deck). Not yet: the radio's RTTY mode is not set by the deck,
+  the RTTY skimmer, RY lines on the pan. Method: three-way `git merge-file` of
   console base -> console HEAD onto the fork's file, then
   include/namespace/settings fix-ups (QSettings -> AppSettings under
   `OrionContest/`).
