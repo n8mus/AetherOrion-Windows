@@ -6,9 +6,12 @@
 // itself is the console's (fork rule 2, the contest exception). See
 // FORK-NOTES.md.
 #include "gui/orion/OrionContestDeck.h"
+#include "gui/orion/OrionDarkDialog.h"
 
 #include <QCoreApplication>
 #include <QDateTime>
+#include <cstdio>
+#include <cstdlib>
 #include <cmath>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -49,6 +52,7 @@
 #include "core/backends/orion/log/LogbookIndex.h"
 
 namespace AetherSDR::orion::contest {
+namespace { int editDist(const QString& a, const QString& b); }
 
 namespace {
 QString fkeyLabel(const QString& spec) {
@@ -107,7 +111,7 @@ ContestDeck::ContestDeck(ContestDb* db, const CtyLookup* cty, OrionCwWindow* cw,
                     if (cqz > 0) qrzCqz_.insert(c, cqz);
                     if (ituz > 0) qrzItuz_.insert(c, ituz);
                     if (c != call_->text().trimmed().toUpper()) return;
-                    if (cqz > 0) expectedCqz_ = cqz;
+                    if (cqz > 0 && histCqz_ == 0) expectedCqz_ = cqz;
                     if (ituz > 0) expectedItuz_ = ituz;
                     autoFillExch();
                 });
@@ -196,6 +200,7 @@ void ContestDeck::buildUi() {
         auto* t = new QLabel(
             "CW READ — double-click a call to grab it · right-click: size",
             this);
+        readTitle_ = t;
         t->setStyleSheet("color:#8798a8; font-size:10px;");
         trow->addWidget(t);
         trow->addStretch(1);
@@ -344,7 +349,7 @@ void ContestDeck::buildUi() {
             // Remembered per mode: phone defaults OFF (F1 = the CQ clip,
             // the rest by voice, Enter only logs — operator, 2026-10-23),
             // CW keeps ESM on.
-            csSet(def_ && def_->modeCategory != QLatin1String("CW")
+            csSet(def_ && !keyedContest()
                                      ? "contest/esmPhone" : "contest/esm", on);
             updateEsmHint();
         });
@@ -436,12 +441,56 @@ void ContestDeck::buildUi() {
         hdr->addWidget(wpm_);
         mid->addLayout(hdr);
 
-        // Score / rate on its own line under the contest name.
+        // Score / rate on its own line under the contest name — with the
+        // CW deck's reader readout (speed · tone) and its 0-BEAT at the
+        // right end (operator, 2026-11-07: under the RUN line). Fixed
+        // width, digits right-aligned: the Hz text would bounce the row.
+        auto* scoreRow = new QHBoxLayout;
+        scoreRow->setSpacing(6);
         score_ = new QLabel(this);
         score_->setObjectName(QStringLiteral("orionContestScore"));
         score_->setStyleSheet("color:#8798a8;");
         score_->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
-        mid->addWidget(score_);
+        scoreRow->addWidget(score_, 1);
+        rxInfo_ = new QLabel(this);
+        rxInfo_->setTextFormat(Qt::RichText);
+        rxInfo_->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        rxInfo_->setStyleSheet("color:#6aa5d8; font-size:11px;");
+        rxInfo_->setFixedWidth(
+            rxInfo_->fontMetrics().horizontalAdvance("88 WPM · 8888 Hz") + 12);
+        scoreRow->addWidget(rxInfo_);
+        zbBtn_ = new QPushButton("0-BEAT", this);
+        zbBtn_->setFocusPolicy(Qt::NoFocus);
+        zbBtn_->setToolTip("Zero-beat: tune the strongest signal in the "
+                           "passband onto the CW pitch");
+        zbBtn_->setStyleSheet(
+            "QPushButton { color:#dde7f0; background:#24303e;"
+            " border:1px solid #3a4a5e; border-radius:3px;"
+            " padding:1px 8px; font-size:11px; font-weight:bold; }"
+            "QPushButton:hover { border-color:#6aa5d8; }");
+        connect(zbBtn_, &QPushButton::clicked, this,
+                [this] { emit zeroBeatRequested(); });
+        scoreRow->addWidget(zbBtn_);
+        mid->addLayout(scoreRow);
+        // The tone readout: median of the last ~1.2 s of measurements,
+        // presented twice a second — the raw 4/s reading jumped between
+        // signals and read as noise (operator, 2026-11-07).
+        rxTimer_ = new QTimer(this);
+        rxTimer_->setInterval(500);
+        connect(rxTimer_, &QTimer::timeout, this, [this] {
+            double shown = -1.0;
+            QVector<double> v;
+            for (double h : rxPitches_) if (h > 0) v << h;
+            if (v.size() >= 3) {              // most of the window had a tone
+                std::sort(v.begin(), v.end());
+                shown = v[v.size() / 2];
+            }
+            if (shown < 0 || rxPitch_ < 0 || std::abs(shown - rxPitch_) > 1.5)
+                rxPitch_ = shown;
+            setRxWpm(rxWpm_);
+        });
+        rxTimer_->start();
+        setRxWpm(0);
 
         // SUPER CHECK: one match line, DIRECTLY above the call box (the
         // sketch's placement) — populates as the partial grows.
@@ -493,6 +542,37 @@ void ContestDeck::buildUi() {
                 anchorHz_ = rigHz_;  // heard HERE — the park remembers
             if (autoBtn_->isChecked() && !call_->text().isEmpty())
                 autoPaused_ = true;  // never CQ over an answering station
+            onCallEdited();
+        });
+        // Another station typed or clicked over a finished, unlogged contact.
+        connect(call_, &QLineEdit::textChanged, this, [this](const QString& now) {
+            const QString old = prevCall_;
+            prevCall_ = now.trimmed().toUpper();
+            if (guarding_ || wipeQuiet_ || practiceOn()) return;
+            if (old.isEmpty() || prevCall_.isEmpty() || !loggableCall(old)
+                || !loggableCall(prevCall_) || editDist(old, prevCall_) <= 2) return;
+            bool hasNr = false;
+            for (const auto& [col, edit] : edits_)
+                if (col == ExchCol::SerialR && !edit->text().trimmed().isEmpty())
+                    hasNr = true;
+            if (!hasNr) return;
+            const QString typed = prevCall_;
+            guarding_ = true;
+            call_->setText(old);         // so the QSO is logged under HIS call
+            guarding_ = false;
+            if (guardUnlogged()) {
+                guarding_ = true;        // logged + wiped: the new call goes in
+                call_->setText(typed);
+                guarding_ = false;
+            } else {
+                wipeQuiet_ = true;       // discarded: drop the old number too
+                wipe();
+                wipeQuiet_ = false;
+                guarding_ = true;
+                call_->setText(typed);
+                guarding_ = false;
+            }
+            prevCall_ = typed;
             onCallEdited();
         });
         connect(call_, &QLineEdit::returnPressed, this,
@@ -672,6 +752,7 @@ void ContestDeck::buildUi() {
         tt->setContentsMargins(0, 0, 0, 0);
         auto* thdr = new QHBoxLayout;
         auto* t = new QLabel("CW TYPE — Enter sends", this);
+        typeTitle_ = t;
         t->setStyleSheet("color:#8798a8; font-size:10px;");
         thdr->addWidget(t);
         thdr->addStretch(1);
@@ -746,13 +827,13 @@ void ContestDeck::buildUi() {
         qtcBtn_->setFocusPolicy(Qt::NoFocus);
         qtcBtn_->setVisible(false);          // WAE-family defs only
         qtcBtn_->setToolTip("QTC traffic (WAE) — the To box follows the call "
-                            "you're working");
+                            "you're working; RTTY also receives");
         connect(qtcBtn_, &QPushButton::clicked, this, [this] {
             if (contestId_ < 0) return;
             ensureQtc();
             // The contact is logged BEFORE any QTC traffic (call + his number
             // in the entry): nothing about the QTC can lose it afterwards.
-            const QString who = call_->text().trimmed().toUpper();
+            QString who = call_->text().trimmed().toUpper();
             if (entryReady()) logNow();
             qtc_->setBothWays(def_ && def_->qtcBothWays, modeNow());
             qtc_->setRigFreq(rigHz_);
@@ -977,6 +1058,9 @@ void ContestDeck::applyPaneVisibility() {
     vis("read", !phone);
     vis("type", !phone);
     vis("log", true);
+    // The CW reader's speed / pitch / 0-BEAT: CW contests only.
+    if (rxInfo_) rxInfo_->setVisible(!phone && !rttyContest());
+    if (zbBtn_) zbBtn_->setVisible(!phone && !rttyContest());
 }
 
 bool ContestDeck::openContestId(qint64 id) {
@@ -1027,12 +1111,19 @@ void ContestDeck::openContest(qint64 id) {
     setEnabled(true);
     myCallSent_ = exchSent_ = false;
     {   // ESM per mode: phone off unless he turned it on, CW on by default
-        const bool phone = def_->modeCategory != QLatin1String("CW");
+        const bool phone = !keyedContest();
         esmOn_ = csValue(phone ? "contest/esmPhone" : "contest/esm", !phone).toBool();
         const QSignalBlocker b(esmBtn_);
         esmBtn_->setChecked(esmOn_);
     }
     if (qtcBtn_) qtcBtn_->setVisible(def_->hasQtc);
+    if (readTitle_)
+        readTitle_->setText(rttyContest()
+            ? "RTTY READ — click a call to grab it · right-click: size"
+            : "CW READ — double-click a call to grab it · right-click: size");
+    if (typeTitle_)
+        typeTitle_->setText(rttyContest() ? "RTTY TYPE — Enter sends"
+                                          : "CW TYPE — Enter sends");
     applyPaneVisibility();   // phone drops the CW panes, floats included
     rebuildEntryFields();
     applyFkeyLabels();
@@ -1104,6 +1195,30 @@ void ContestDeck::rebuildEntryFields() {
         f.setBold(true);
         f.setPointSize(f.pointSize() + 3);
         sentNr_->setFont(f);
+        sentNr_->setToolTip("The serial as it will be keyed.\n"
+                            "Right-click: T + N / leading T / plain digits");
+        sentNr_->setCursor(Qt::PointingHandCursor);
+        // Right-click: how the serial is keyed, right where it shows
+        // (operator, 2026-11-07, mid-Sweepstakes: "can't find it").
+        sentNr_->setContextMenuPolicy(Qt::CustomContextMenu);
+        connect(sentNr_, &QLabel::customContextMenuRequested, this,
+                [this](const QPoint& p) {
+                    QMenu m(sentNr_);
+                    const QString cur = csValue("contest/cutNumbers", "full").toString();
+                    const auto add = [&](const char* text, const char* key) {
+                        QAction* a = m.addAction(QLatin1String(text));
+                        a->setCheckable(true);
+                        a->setChecked(cur == QLatin1String(key));
+                        connect(a, &QAction::triggered, this, [this, key] {
+                            csSet("contest/cutNumbers", QLatin1String(key));
+                            refreshAll();
+                        });
+                    };
+                    add("T + N  (TT1, 1NT)", "full");
+                    add("leading T only  (TT1, T17, 190)", "leading");
+                    add("plain digits  (001, 190)", "off");
+                    m.exec(sentNr_->mapToGlobal(p));
+                });
         box->addWidget(sentNr_);
         static_cast<QHBoxLayout*>(l)->addLayout(box);
     }
@@ -1121,7 +1236,17 @@ QString ContestDeck::currentBand() const {
                       : QStringLiteral("20M");
 }
 
+bool ContestDeck::rttyContest() const {
+    return def_ && def_->modeCategory == QLatin1String("RTTY");
+}
+
+bool ContestDeck::keyedContest() const {
+    return def_ && (def_->modeCategory == QLatin1String("CW") || rttyContest());
+}
+
 QString ContestDeck::modeNow() const {
+    // An RTTY contest is RTTY whatever the rig calls its sideband.
+    if (rttyContest()) return QStringLiteral("RTTY");
     // Mixed-mode contests dupe per band+mode; follow the rig.
     return rigMode_ == QLatin1String("SSB") ? QStringLiteral("SSB")
                                             : QStringLiteral("CW");
@@ -1223,8 +1348,112 @@ void ContestDeck::requestQrz(const QString& call) {
     qrz_->lookup(call);
 }
 
+void ContestDeck::setRxWpm(int wpm) {
+    rxWpm_ = wpm;
+    QString hz = QStringLiteral("— Hz");
+    if (rxPitch_ > 0) {
+        const int target = AppSettings::instance().value(QStringLiteral("OrionCw/pitchHz"), 600).toInt();
+        const bool on = std::abs(rxPitch_ - target) <= 10.0;
+        hz = QString("<span style='color:%1'>%2 Hz</span>")
+                 .arg(on ? "#8fd48f" : "#e0b060").arg(qRound(rxPitch_));
+    }
+    rxInfo_->setText((rxWpm_ > 0 ? QString("%1 WPM").arg(rxWpm_)
+                                 : QStringLiteral("— WPM"))
+                     + "&nbsp;·&nbsp;" + hz);
+}
+
+void ContestDeck::setRxPitch(double hz) {
+    rxPitches_.append(hz);                 // -1 = no tone this window
+    while (rxPitches_.size() > 5) rxPitches_.removeFirst();
+}
+
 void ContestDeck::appendRead(const QString& text) {
     if (!isVisible()) return;
+    if (rttyContest()) return;       // CW readers on RTTY tones print noise
+    QTextCursor c = read_->textCursor();
+    c.movePosition(QTextCursor::End);
+    c.insertText(text);
+    read_->setTextCursor(c);
+}
+
+void ContestDeck::ensureQtc() {
+    if (qtc_) return;
+    qtc_ = new QtcDialog(
+        db_, [this](const QString& t) { keyText(t); },
+        [this] {
+            if (cw_) cw_->stopKeying();
+            if (rttyContest() && rttyStop_) rttyStop_();
+        }, this);
+    // RTTY: QTC traffic only between continents.
+    qtc_->setCallCheck([this](const QString& call) {
+        if (!def_ || !def_->qtcBothWays) return QString();
+        CtyInfo ci;
+        if (!cty_ || !cty_->info(normalizeForCty(call), ci))
+            return QString("%1: no country found — QTCs need a "
+                           "station on another continent").arg(call);
+        if (ci.cont == ctx_.myCont)
+            return QString("%1 is on your continent (%2) — QTCs only "
+                           "between continents").arg(call, ci.cont);
+        return QString();
+    });
+    // The QTC window and the contact are ONE thing (as in N1MM): Save and
+    // Cancel log the QSO sitting in the entry, so a QTC can never leave
+    // it behind to be lost when the next station is called.
+    qtc_->setQsoHooks([this] { return entryReady(); },
+                      [this] { logNow(); });
+}
+
+namespace {
+int editDist(const QString& a, const QString& b) {
+    QVector<int> prev(b.size() + 1), cur(b.size() + 1);
+    for (int j = 0; j <= b.size(); ++j) prev[j] = j;
+    for (int i = 1; i <= a.size(); ++i) {
+        cur[0] = i;
+        for (int j = 1; j <= b.size(); ++j)
+            cur[j] = std::min({prev[j] + 1, cur[j - 1] + 1,
+                               prev[j - 1] + (a[i - 1] != b[j - 1])});
+        prev = cur;
+    }
+    return prev[b.size()];
+}
+}  // namespace
+
+// A finished contact (call + his number) is in the entry and something is
+// about to throw it away: ask. "Log it" logs it; "Discard" is the operator's
+// deliberate choice.
+bool ContestDeck::guardUnlogged() {
+    const QString c = call_->text().trimmed().toUpper();
+    QMessageBox box(QMessageBox::Warning, "Unlogged contact",
+                    QString("%1 is not logged yet.\n\nLog it before moving on?").arg(c),
+                    QMessageBox::NoButton, this);
+    box.setStyleSheet(darkDialogCss());
+    auto* logB = box.addButton("Log it", QMessageBox::AcceptRole);
+    box.addButton("Discard", QMessageBox::DestructiveRole);
+    box.setDefaultButton(logB);
+    box.exec();
+    if (box.clickedButton() != logB) return false;
+    guarding_ = true;
+    logNow();                            // wipes the entry itself
+    guarding_ = false;
+    return true;
+}
+
+bool ContestDeck::entryReady() const {
+    if (!loggableCall(call_->text().trimmed().toUpper())) return false;
+    for (const auto& [col, edit] : edits_)
+        if (col == ExchCol::SerialR && !edit->text().trimmed().isEmpty()) return true;
+    return false;
+}
+
+void ContestDeck::appendRttyRead(const QString& text) {
+    if (!isVisible() || !rttyContest()) return;
+    // WAE RTTY: the window exists from the first print, so a header that
+    // arrives BEFORE it is opened is already waiting in its buffer.
+    if (!qtc_ && def_ && def_->qtcBothWays && contestId_ >= 0) {
+        ensureQtc();
+        qtc_->setBothWays(true, modeNow());
+    }
+    if (qtc_) qtc_->appendRx(text);      // the Receive page copies from here
     QTextCursor c = read_->textCursor();
     c.movePosition(QTextCursor::End);
     c.insertText(text);
@@ -1265,6 +1494,25 @@ void ContestDeck::enterPressed() {
     if (so2v_ && runMode_ && !pounceOn_
         && call_->text().trimmed().isEmpty() && takeSub())
         return;
+    // CW/RTTY run: a call the master list doesn't know (the orange "?") is a
+    // partial or a bust — Enter asks "CALL?" instead of sending the exchange
+    // (operator, 2026-11-26). Enter again with the call unchanged goes on as
+    // usual (a real station that simply isn't in master).
+    {
+        const QString cq = call_->text().trimmed().toUpper();
+        // Only from the CALL box: Enter in the zone field is the answer/log
+        // beat, never another "?".
+        bool inExchBox = false;
+        for (const auto& e : edits_) inExchBox = inExchBox || e.second->hasFocus();
+        if (esmOn_ && runMode_ && keyedContest() && callUnverified_
+            && !inExchBox
+            && !cq.isEmpty() && askedCall_ != cq) {
+            askedCall_ = cq;
+            keyText(cq + "?");
+            status_->setText("→ " + cq + "?");
+            return;
+        }
+    }
     EsmInput in;
     // ESM drives BOTH modes when the (now clearly lit) button is on —
     // the operator's revised ruling once the toggle was understood:
@@ -1279,7 +1527,7 @@ void ContestDeck::enterPressed() {
     // PHONE: Enter never transmits, whatever the ESM button says — the
     // operator talks (Space = MOX); Enter walks call -> exchange -> log.
     // (ESM's clip-playing beats are a CW thing here; F1 is the CQ clip.)
-    const bool phone = def_->modeCategory != QLatin1String("CW");
+    const bool phone = !keyedContest();
     if (phone) in.esmOn = false;
     // Enter ON an empty exchange field that carries a hint takes the hint
     // (the expected zone): one Enter to get there, one to accept it, a
@@ -1523,7 +1771,9 @@ void ContestDeck::logNow() {
     trace(QString("DECK QSO %1 %2 ser %3")
               .arg(c, q.v.band)
               .arg(q.v.serialS));
+    wipeQuiet_ = true;
     wipe();                          // the silent "it logged" signal
+    wipeQuiet_ = false;
     refreshAll();
     status_->setText(QString("logged %1").arg(c));
 }
@@ -1613,11 +1863,15 @@ void ContestDeck::practiceVerdict() {
     status_->setText((r.allGood ? "✓ " : "✗ ") + line);
     appendRead((r.allGood ? "\n== ✓ " : "\n== ✗ ") + line + " ==\n");
     trace("PRAC " + line);
+    wipeQuiet_ = true;
     wipe();                          // same silent reset as a real log
+    wipeQuiet_ = false;
     refreshAll();                    // score / rate / MULTS follow the drill
 }
 
 void ContestDeck::wipe() {
+    if (!wipeQuiet_ && !guarding_ && !practiceOn() && entryReady() && guardUnlogged())
+        return;                          // it was logged (and wiped) instead
     call_->clear();
     for (const auto& e : edits_) e.second->setPlaceholderText(QString());   // zone hint goes with the call
     if (rstS_) rstS_->setText(rstPreset());
@@ -1667,6 +1921,12 @@ QString ContestDeck::fkeySpec(int key) const {
         (!runMode_ && !def_->fkeySp.isEmpty()) ? def_->fkeySp
                                                : def_->fkeyRun;
     return set.value(key);
+}
+
+void ContestDeck::setRttyKeyer(std::function<void(const QString&)> send,
+                               std::function<void()> stop) {
+    rttySend_ = std::move(send);
+    rttyStop_ = std::move(stop);
 }
 
 void ContestDeck::setVoiceKeyer(std::function<bool(int)> play,
@@ -1727,7 +1987,19 @@ void ContestDeck::keyText(const QString& text) {
     // to the simulator's sidetone and NOTHING reaches the keyer — this
     // early return is the only thing between a practice CQ and RF.
     if (practiceOn()) {
+        if (std::getenv("TTC_KEYLOG"))   // headless check: what WOULD go out
+            std::fprintf(stderr, "[keylog] practice: %s\n", qPrintable(text));
         practice_->opKeyed(text, wpm_ ? wpm_->value() : 25);
+        return;
+    }
+    if (rttyContest()) {
+        // One over, on a fresh line at the far end (the RTTY deck's own
+        // framing). Never the CW keyer.
+        if (!rttySend_) {
+            status_->setText("no RTTY modem");
+            return;
+        }
+        rttySend_("\r\n" + text.toUpper() + " \r\n");
         return;
     }
     if (!cw_) {
@@ -1744,6 +2016,7 @@ void ContestDeck::editFkey(int idx0) {
         return;
     }
     QDialog d(this);
+    d.setStyleSheet(darkDialogCss());
     d.setWindowTitle(QString("F%1 — %2 (%3)")
                          .arg(idx0 + 1)
                          .arg(def_->title, runMode_ ? "Run" : "S&P"));
@@ -1755,7 +2028,8 @@ void ContestDeck::editFkey(int idx0) {
     form->addRow("Label", label);
     form->addRow("Sends", text);
     form->addRow(new QLabel(
-        "Tokens: {MYCALL} {HISCALL} {SNT} {SENTNR} {EXCH}", &d));
+        "Tokens: {MYCALL} {HISCALL} {SNT} {SENTNR} {EXCH}\n"
+        "{EXCH1} {EXCH2} {EXCH3} = the sent exchange's words", &d));
     auto* bb = new QDialogButtonBox(
         QDialogButtonBox::Save | QDialogButtonBox::RestoreDefaults
             | QDialogButtonBox::Cancel,
@@ -1821,6 +2095,7 @@ void ContestDeck::onCallEdited() {
     myCallSent_ = exchSent_ = false;   // new station, new beats
     if (contestId_ < 0) return;
     const QString c = up.trimmed();
+    if (c != askedCall_) askedCall_.clear();   // a different/cleared call asks afresh
     if (qtc_) qtc_->followCall(c);     // QTC To box rides the entry
     refreshScp();
     if (c.isEmpty()) {
@@ -1855,10 +2130,8 @@ void ContestDeck::onCallEdited() {
     if (cty_ && cty_->info(normalizeForCty(c), ci)) {
         info_->setStyleSheet("color:#8798a8;");
         info_->setText(ci.country + " · " + ci.cont);
-        if (ci.country != QLatin1String("United States")) {
-            expectedCqz_ = ci.cq;
-            expectedItuz_ = ci.itu;
-        }
+        expectedCqz_ = ci.cq;           // call-area table for US/VE (CtyLookup)
+        expectedItuz_ = ci.itu;
     } else if (loggableCall(c)) {
         // The loudest bust alarm there is: a call that maps to NO
         // country. J12MED wore a quiet "—" while the real JI2MED sat
@@ -1875,6 +2148,9 @@ void ContestDeck::onCallEdited() {
     const QString cu = c.trimmed().toUpper();
     if (qrzCqz_.contains(cu)) expectedCqz_ = qrzCqz_.value(cu);
     if (qrzItuz_.contains(cu)) expectedItuz_ = qrzItuz_.value(cu);
+    // What he actually sent in a past CQ WW log beats QRZ and cty.
+    histCqz_ = db_ && loggableCall(c) ? db_->lastCqwwZone(cu) : 0;
+    if (histCqz_ > 0) expectedCqz_ = histCqz_;
     autoFillExch();                          // DX/cached fills now; US on QRZ
     updateHeading();
     if (loggableCall(c)) qrzTimer_.start();  // ask QRZ once typing settles
@@ -2024,7 +2300,8 @@ void ContestDeck::refreshScp() {
         delete it;
     }
     const QString p = call_->text().trimmed().toUpper();
-    if (p.size() < 2 || contestId_ < 0) { setCallMark({}, {}); return; }
+    callUnverified_ = false;
+    if (p.isEmpty() || contestId_ < 0) { setCallMark({}, {}); return; }
     // master.scp + everything already in this contest's log.
     QSet<QString> pool = scp_;
     for (const CQsoValues& v : values_) pool.insert(v.call);
@@ -2034,11 +2311,12 @@ void ContestDeck::refreshScp() {
         const QString color = cls == 'M' ? "#ff5252" : cls == 'W' ? "#6c7a88"
                             : cls == 'Z' ? "#4a4a4a" : "#5db2f0";
         if (hit) setCallMark("✓", color);
-        else if (p.size() >= 3 && !p.contains('?')) setCallMark("?", "#e0b050");
+        else if (!p.isEmpty() && !p.contains('?')) setCallMark("?", "#e0b050");
         else setCallMark({}, {});
+        callUnverified_ = !hit && !p.isEmpty() && !p.contains('?');
         call_->setStyleSheet(QString("QLineEdit { color:%1; }").arg(color));
     }
-    const QStringList m = scpMatches(p, pool, 12);
+    const QStringList m = p.size() >= 2 ? scpMatches(p, pool, 12) : QStringList{};
     auto* h = static_cast<QHBoxLayout*>(l);
     for (const QString& c : m) {
         auto* b = new QPushButton(c, scpRow_);
@@ -2085,36 +2363,6 @@ void ContestDeck::refreshScp() {
 }
 
 // ---- refresh -------------------------------------------------------------
-
-void ContestDeck::ensureQtc() {
-    if (qtc_) return;
-    qtc_ = new QtcDialog(
-        db_, [this](const QString& t) { keyText(t); },
-        [this] { if (cw_) cw_->stopKeying(); }, this);
-    // QTC traffic only between continents (the both-ways rule).
-    qtc_->setCallCheck([this](const QString& call) {
-        if (!def_ || !def_->qtcBothWays) return QString();
-        CtyInfo ci;
-        if (!cty_ || !cty_->info(normalizeForCty(call), ci))
-            return QString("%1: no country found — QTCs need a "
-                           "station on another continent").arg(call);
-        if (ci.cont == ctx_.myCont)
-            return QString("%1 is on your continent (%2) — QTCs only "
-                           "between continents").arg(call, ci.cont);
-        return QString();
-    });
-    // The QTC window and the contact are ONE thing: Save and Cancel log
-    // the QSO sitting in the entry, so a QTC can never leave it behind.
-    qtc_->setQsoHooks([this] { return entryReady(); },
-                      [this] { logNow(); });
-}
-
-bool ContestDeck::entryReady() const {
-    if (!loggableCall(call_->text().trimmed().toUpper())) return false;
-    for (const auto& [col, edit] : edits_)
-        if (col == ExchCol::SerialR && !edit->text().trimmed().isEmpty()) return true;
-    return false;
-}
 
 void ContestDeck::refreshAll() {
     qsos_ = practiceOn() ? pracQsos_ : db_->qsos(contestId_);
@@ -2225,6 +2473,7 @@ void ContestDeck::stopEverything() {
     } else {
         if (cw_) cw_->stopKeying();  // dump the WinKeyer buffer NOW
         if (stopVoice_) stopVoice_();
+        if (rttyContest() && rttyStop_) rttyStop_();
     }
     if (autoBtn_ && autoBtn_->isChecked())
         autoBtn_->setChecked(false); // Esc also kills the auto-CQ robot
@@ -2238,7 +2487,7 @@ bool ContestDeck::eventFilter(QObject* obj, QEvent* ev) {
     if (ev->type() == QEvent::KeyPress && !edits_.isEmpty()) {
         auto* ke = static_cast<QKeyEvent*>(ev);
         if (ke->key() == Qt::Key_Space && def_ && !practiceOn()
-            && def_->modeCategory != QLatin1String("CW")) {
+            && !keyedContest()) {
             bool entry = obj == call_;
             for (const auto& e : edits_) entry = entry || e.second == obj;
             if (entry) {
@@ -2320,6 +2569,42 @@ bool ContestDeck::eventFilter(QObject* obj, QEvent* ev) {
             // hands the arrows back to the text cursor.
             emit walkSpots(ke->key() == Qt::Key_Right ? +1 : -1);
             return true;
+        }
+    }
+    // RTTY: ONE click on a printed call takes it (the contest loggers'
+    // habit — the call is on the screen, the hand is on the mouse).
+    if (obj == read_->viewport() && rttyContest()
+        && ev->type() == QEvent::MouseButtonRelease
+        && static_cast<QMouseEvent*>(ev)->button() == Qt::LeftButton
+        && !read_->textCursor().hasSelection()) {
+        QTextCursor c = read_->cursorForPosition(
+            static_cast<QMouseEvent*>(ev)->pos());
+        c.select(QTextCursor::WordUnderCursor);
+        const QString tok = c.selectedText().trimmed().toUpper();
+        if (loggableCall(tok)) {
+            prefillCall(tok);
+            return true;
+        }
+        // A number — or a number that printed in the LETTERS case (the
+        // shift was lost: 012 prints PQW; Q W E R T Y U I O P are 1..0) —
+        // goes to the received-serial box. Live-found on the first QSO
+        // (DQ2A, WAE RTTY 2026): "what he sent me is gibberish".
+        static const QString kTop = QStringLiteral("PQWERTYUIO");   // index = digit
+        QString digits;
+        for (const QChar ch : tok) {
+            if (ch.isDigit()) digits += ch;
+            else if (kTop.contains(ch)) digits += QString::number(kTop.indexOf(ch));
+            else { digits.clear(); break; }
+        }
+        if (!digits.isEmpty() && digits.size() <= 4) {
+            for (const auto& e : edits_)
+                if (e.first == ExchCol::SerialR) {
+                    e.second->setText(digits);
+                    e.second->setFocus();
+                    status_->setText(tok == digits ? "NR " + digits
+                                                   : QString("NR %1 (printed %2)").arg(digits, tok));
+                    return true;
+                }
         }
     }
     if (obj == read_->viewport()
@@ -2490,11 +2775,13 @@ void ContestDeck::deleteQsoAt(int idx) {
         status_->setText("⚠ " + q.v.call + " went out in a QTC — cannot delete");
         return;
     }
-    if (QMessageBox::question(this, "Delete QSO",
-                              QString("Delete %1 (%2 %3) from the log?")
-                                  .arg(q.v.call, q.tsUtc.toString("HHmm"), q.v.band),
-                              QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes)
-        != QMessageBox::Yes) {
+    QMessageBox delBox(QMessageBox::Question, "Delete QSO",
+                       QString("Delete %1 (%2 %3) from the log?")
+                           .arg(q.v.call, q.tsUtc.toString("HHmm"), q.v.band),
+                       QMessageBox::Yes | QMessageBox::No, this);
+    delBox.setDefaultButton(QMessageBox::Yes);
+    delBox.setStyleSheet(darkDialogCss());
+    if (delBox.exec() != QMessageBox::Yes) {
         call_->setFocus();
         return;
     }

@@ -25,6 +25,7 @@
 #include "gui/orion/OrionContestHost.h"
 #include "gui/orion/OrionContestWindow.h"
 #include "gui/orion/OrionCwUi.h"
+#include "core/backends/orion/rtty/RttyEngine.h"
 #include "gui/orion/OrionRttyUi.h"
 #include "gui/orion/OrionCwWindow.h"
 #include "gui/orion/OrionDeckArrows.h"
@@ -413,11 +414,45 @@ void installOrionContest(QMainWindow* window, QMenu* menu, RadioModel* model,
             QObject::connect(decoder, &CwRxModel::unscoredTextDecoded, deck,
                              &ContestDeck::appendRead);
         }
+        // RTTY contests: the deck keys one over per message through the RTTY
+        // panel's modem and transmit path, and reads its print.
+        deck->setRttyKeyer([](const QString& text) { orionRttySend(text); },
+                           [] { orionRttyAbort(); });
+        auto rttyArmed = std::make_shared<bool>(false);
         // The dial and mode once a second, and the call frame: the nearest
         // spot within 500 Hz of the dial offers itself; Space grabs it.
         auto* feed = new QTimer(deck);
         feed->setInterval(1000);
         QObject::connect(feed, &QTimer::timeout, deck, [=] {
+            // An RTTY contest on the deck: the modem listens once, contest
+            // tuning holds the reader to the station under the dial, and
+            // while RUNNING transmit stays on the dial's tones.
+            const bool wantRtty = deck->isVisible()
+                && deck->contestModeCategory() == QLatin1String("RTTY");
+            const bool wasArmed = *rttyArmed;
+            if (wantRtty && !wasArmed) {
+                if (orion::rtty::RttyEngine* eng = orionRttyEngine()) {
+                    QObject::connect(eng, &orion::rtty::RttyEngine::textDecoded, deck,
+                                     &ContestDeck::appendRttyRead, Qt::UniqueConnection);
+                    orionRttyListen(true);
+                    // Start from a filter the tones are certain to be in: the
+                    // Orion recalls the sideband's STORED filter on a mode
+                    // change (live-found: an old 500 Hz one cut a tone off).
+                    if (SliceModel* s = activeSlice ? activeSlice() : nullptr) {
+                        const bool lsb = s->mode().toUpper().startsWith(QLatin1String("LSB"));
+                        s->setFilterWidth(lsb ? -2800 : 100, lsb ? -100 : 2800);
+                    }
+                }
+            } else if (!wantRtty && wasArmed) {
+                orionRttyListen(false);
+            }
+            *rttyArmed = wantRtty;
+            if (wantRtty || wasArmed) {
+                if (orion::rtty::RttyEngine* eng = orionRttyEngine()) {
+                    eng->setContestTuning(wantRtty);
+                    eng->setTxFollowsAfc(!(wantRtty && deck->running()));
+                }
+            }
             if (!deck->isVisible()) return;
             deck->setRig(rigHz(), rigMode());
             const qint64 cur = rigHz();

@@ -11,6 +11,8 @@
 class QMainWindow;
 class QMenu;
 
+namespace AetherSDR::orion::rtty { class RttyEngine; }
+
 namespace AetherSDR {
 
 class AudioEngine;
@@ -32,5 +34,17 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
 
 // Raise or lower the deck. False when installOrionRttyDeck() has not run.
 bool setOrionRttyDeckVisible(bool on);
+
+// The modem for an RTTY contest (the contest deck's receive and transmit
+// ride the RTTY panel's engine, tap and transmit path; the panel's own deck
+// stays hidden). All null / false / no-ops until installOrionRttyDeck() ran.
+//   orionRttyEngine()          builds the modem on first call
+//   orionRttyListen(on)        the slice's audio into the demodulator, or off
+//   orionRttySend(text)        one over: key, the text, the tail, unkey
+//   orionRttyAbort()           drop PTT now (Esc)
+orion::rtty::RttyEngine* orionRttyEngine();
+void orionRttyListen(bool on);
+bool orionRttySend(const QString& text);
+void orionRttyAbort();
 
 }  // namespace AetherSDR

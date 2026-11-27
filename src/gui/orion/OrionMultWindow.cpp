@@ -6,6 +6,7 @@
 // itself is the console's (fork rule 2, the contest exception). See
 // FORK-NOTES.md.
 #include "gui/orion/OrionMultWindow.h"
+#include "gui/orion/OrionDarkDialog.h"
 
 #include <QCheckBox>
 #include <QHeaderView>
@@ -29,6 +30,7 @@ QString kindName(const QString& k) {
 } // namespace
 
 MultWindow::MultWindow(QWidget* parent) : QDialog(parent) {
+    setStyleSheet(darkDialogCss());
     setWindowTitle("Multipliers");
     auto* lay = new QVBoxLayout(this);
     head_ = new QLabel(this);

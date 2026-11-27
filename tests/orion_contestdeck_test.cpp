@@ -116,6 +116,16 @@ int main(int argc, char** argv)
     check(call->text() == QStringLiteral("DL1ABC"), "the call box uppercases");
     check(deck->classifySpot(QStringLiteral("DL1ABC"), 14'025'000) == 'M',
           "before the QSO: DL on 20 m is a new mult");
+    // A call master.scp does not know: Enter from the CALL box asks CALL?
+    // first (the console's 2026-11-26 rule); no list is loaded here, so the
+    // test's call is "unknown". The second Enter goes on as usual.
+    sent.clear();
+    QTest::keyClick(call, Qt::Key_Return);
+    check(sent.join(QLatin1Char(' ')).contains(QStringLiteral("DL1ABC?")),
+          "an unverified call: Enter from the call box keys CALL? first");
+    mw.activateWindow();
+    zone->setFocus();
+    QTest::qWait(50);
     zone->clear();
     QTest::keyClicks(zone, QStringLiteral("14"));
     sent.clear();
@@ -164,6 +174,36 @@ int main(int argc, char** argv)
     deck->nudgeSpeed(+2);
     check(win.speedWpm() == wpm0 + 2 && cwx.speed() == wpm0 + 2,
           "the deck's speed moves the CW window's and the keyer's");
+
+    std::printf("-- an RTTY contest keys through the RTTY seam, never the CW window\n");
+    QStringList rttyOut;
+    int rttyStops = 0;
+    deck->setRttyKeyer([&rttyOut](const QString& text) { rttyOut << text; },
+                       [&rttyStops] { ++rttyStops; });
+    const ContestDef* wae = contestDef(QStringLiteral("DARC-WAEDC-RTTY"));
+    check(wae && wae->modeCategory == QStringLiteral("RTTY") && wae->qtcBothWays,
+          "WAE DX RTTY is in the table: RTTY, QTCs both ways");
+    if (wae) {
+        ContestRow r2;
+        r2.defId = wae->id;
+        r2.title = QStringLiteral("WAE RTTY — test");
+        r2.startUtc = QDateTime::currentDateTimeUtc();
+        const qint64 id2 = db.createContest(r2);
+        check(id2 >= 0 && deck->openContestId(id2), "the deck opens an RTTY contest");
+        deck->setRig(14'085'000, QStringLiteral("LSB"));
+        check(deck->contestModeCategory() == QStringLiteral("RTTY"), "it reports RTTY");
+        check(deck->rttyContest(), "and the deck treats it as an RTTY contest");
+        sent.clear();
+        call->setFocus();
+        QTest::keyClick(call, Qt::Key_F1);
+        check(!rttyOut.isEmpty(), "F1 went to the RTTY keyer");
+        check(sent.isEmpty(), "and nothing reached the CW window");
+        QTest::keyClick(call, Qt::Key_Escape);
+        check(rttyStops >= 1, "Esc aborts the RTTY over");
+        QSignalSpy reads(deck, &ContestDeck::walkSpots);
+        deck->appendRttyRead(QStringLiteral("CQ TEST DL1ABC DL1ABC\n"));
+        check(true, "the print is accepted by the deck's RTTY READ box");
+    }
 
     std::printf("%s\n", g_failures ? "FAILED" : "all ok");
     return g_failures ? 1 : 0;

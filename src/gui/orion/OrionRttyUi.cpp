@@ -51,6 +51,13 @@ QPointer<QDockWidget> g_dock;
 QPointer<QAction> g_deckAction;
 QPointer<RttyDeck> g_deck;
 
+// The contest deck's seam into the modem the panel owns (set at the end of
+// installOrionRttyDeck, which keeps the objects in its own shared state).
+std::function<RttyEngine*()> g_engineFn;
+std::function<void(bool)> g_listenFn;
+std::function<bool(const QString&)> g_sendFn;
+std::function<void()> g_abortFn;
+
 // The console's cty.dat reader, loaded once from AetherSDR's own copy.
 const CtyLookup& cty()
 {
@@ -63,6 +70,11 @@ const CtyLookup& cty()
     return lookup;
 }
 }  // namespace
+
+RttyEngine* orionRttyEngine() { return g_engineFn ? g_engineFn() : nullptr; }
+void orionRttyListen(bool on) { if (g_listenFn) g_listenFn(on); }
+bool orionRttySend(const QString& text) { return g_sendFn && g_sendFn(text); }
+void orionRttyAbort() { if (g_abortFn) g_abortFn(); }
 
 bool setOrionRttyDeckVisible(bool on)
 {
@@ -276,6 +288,44 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
         auto* arrows = new orion::DeckArrowFilter(window, [d](int dir) { emit d->walkSpots(dir); }, d);
         QObject::connect(dock, &QDockWidget::visibilityChanged, arrows,
                          &orion::DeckArrowFilter::setActive);
+    };
+
+    // The contest deck's way in: the same objects, the panel's deck kept
+    // hidden unless the operator raised it.
+    g_engineFn = [=]() -> RttyEngine* {
+        build();
+        if (g_dock && !act->isChecked()) g_dock->hide();
+        return *engine;
+    };
+    g_listenFn = [=](bool on) {
+        if (on) {
+            build();
+            if (g_dock && !act->isChecked()) g_dock->hide();
+        }
+        if (!*engine) return;
+        SliceModel* s = activeSlice ? activeSlice() : nullptr;
+        if (on && s && *rxAudio) (*rxAudio)->setSlice(s);
+        if (*rxAudio) (*rxAudio)->setEnabled(on || act->isChecked());
+        (*engine)->setRxEnabled(on || act->isChecked());
+    };
+    g_sendFn = [=](const QString& text) -> bool {
+        build();
+        if (g_dock && !act->isChecked()) g_dock->hide();
+        if (!*tx) return false;
+        OrionRttyTx* xmit = *tx;
+        if (!xmit->active()) {
+            QString why;
+            if (!xmit->begin(activeSlice ? activeSlice() : nullptr, &why)) {
+                say(QObject::tr("RTTY TX: %1").arg(why), 6000);
+                return false;
+            }
+        }
+        xmit->send(text);
+        xmit->end();
+        return true;
+    };
+    g_abortFn = [=] {
+        if (*tx && (*tx)->active()) (*tx)->abort(QObject::tr("stopped by the operator"));
     };
 
     QObject::connect(act, &QAction::toggled, window, [=](bool on) {

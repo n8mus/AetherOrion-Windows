@@ -91,14 +91,20 @@ New files that upstream does not have (no merge risk):
   through the transmit model, an abandoned call parked as a local spot).
   Not here yet: a second CW reader on VFO B for SO2V (one reader, on the
   active slice).
-  **Sync marker (2026-11-27):** the contest core (`contest/`, the cty
-  lookup, the SNTP check), the QTC dialog and `orion_contest_test` are
-  merged up to console commit `6572735` (previous port point: `1ed7ebe`
-  for the core, `710c416` for the dialog). The deck's RTTY keying, the
-  RTTY skimmer and the console's dark dialog theme are not yet. Method:
-  three-way `git merge-file` of console base -> console HEAD onto the
-  fork's file, then include/namespace/settings fix-ups (QSettings ->
-  AppSettings under `OrionContest/`).
+  **Sync marker (2026-11-27):** the contest core, the cty lookup, the SNTP
+  check, the QTC dialog, the contest deck, the manager and multiplier
+  windows and the tests are merged up to console commit `6572735`
+  (previous port points: `1ed7ebe` core, `710c416` QTC dialog,
+  `fbf9c34` deck). The dialogs wear the console's dark sheet
+  (`OrionDarkDialog.h`, contest screens only). RTTY contests: the deck
+  keys through `orionRttySend()` and reads `RttyEngine::textDecoded`
+  (`OrionRttyUi`'s seam; `OrionContestUi` arms contest tuning once a
+  second while an RTTY contest is up). Not yet: the radio's RTTY mode
+  is not set by the deck, the RTTY skimmer, RY lines on the pan, the
+  RTTY panel's own deck changes. Method: three-way `git merge-file` of
+  console base -> console HEAD onto the fork's file, then
+  include/namespace/settings fix-ups (QSettings -> AppSettings under
+  `OrionContest/`).
 - `src/core/backends/orion/rtty/` (the console's RTTY modem, src/rtty:
   ITA2, the mark/space demodulator with its pair AFC, the AFSK modulator
   and `RttyEngine`, settings under `OrionRtty/`), `src/gui/orion/OrionRttyDeck`
