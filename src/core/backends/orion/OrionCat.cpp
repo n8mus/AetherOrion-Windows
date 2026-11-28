@@ -405,6 +405,8 @@ QByteArray queryMicGain() { return QByteArrayLiteral("?TM"); }
 QByteArray queryAuxGain() { return QByteArrayLiteral("?TI"); }
 QByteArray querySpeechProcessor() { return QByteArrayLiteral("?TS"); }
 QByteArray setMonitor(int percent) { return "*TO" + QByteArray::number(std::clamp(percent, 0, 100)); }
+QByteArray setTxFilter(int hz) { return "*TF" + QByteArray::number(std::clamp(hz, 900, 3900)); }
+QByteArray queryTxFilter() { return QByteArrayLiteral("?TF"); }
 QByteArray queryMonitor() { return QByteArrayLiteral("?TO"); }
 QByteArray setCwSidetoneVolume(int percent)
 {
@@ -618,6 +620,11 @@ std::optional<Reply> decodeReply(const QByteArray& line)
         case 'O':
             if (v >= 0 && v <= 100) {
                 return TxLevelReply{TxLevelReply::Kind::Monitor, static_cast<int>(v)};
+            }
+            break;
+        case 'F':
+            if (v >= 900 && v <= 3900) {
+                return TxLevelReply{TxLevelReply::Kind::TxFilter, static_cast<int>(v)};
             }
             break;
         default:

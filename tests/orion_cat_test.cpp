@@ -91,6 +91,13 @@ static void testReplies()
               && as<TxLevelReply>(mon)->value == 45,
           "@TO45 = TX monitor 45");
     check(setMonitor(130) == "*TO100", "monitor level clamped to 100");
+    const auto tf = decodeReply("@TF2800");
+    check(as<TxLevelReply>(tf) && as<TxLevelReply>(tf)->kind == TxLevelReply::Kind::TxFilter
+              && as<TxLevelReply>(tf)->value == 2800,
+          "@TF2800 = TX filter 2800 Hz");
+    check(!decodeReply("@TF500") && !decodeReply("@TF4000"), "TX filter out of range");
+    check(setTxFilter(5000) == "*TF3900" && setTxFilter(100) == "*TF900", "*TF clamped 900..3900");
+    check(queryTxFilter() == "?TF", "?TF query");
     const auto st = decodeReply("@CV40");
     check(as<SidetoneReply>(st) && as<SidetoneReply>(st)->volume == 40, "@CV40 = sidetone 40");
     check(!decodeReply("@CV101"), "sidetone out of range");

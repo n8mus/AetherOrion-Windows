@@ -725,6 +725,15 @@ void OrionBackend::onLine(const QByteArray& line)
             case TxLevelReply::Kind::Aux:
                 m_lastAuxReading = r.value;
                 break;
+            case TxLevelReply::Kind::TxFilter:
+                m_txFilterHz = r.value;
+                if (m_txFloorWanted && !m_txFloorApplied && r.value < 2800) {
+                    m_txFilterSaved = r.value;
+                    m_txFloorApplied = true;
+                    m_txFilterHz = 2800;
+                    send(orion::setTxFilter(2800));
+                }
+                break;
             case TxLevelReply::Kind::Monitor:
                 // The radio has one knob: 0 is MON off, and the level is kept.
                 d.sbMonitor = r.value > 0;
@@ -886,6 +895,7 @@ void OrionBackend::startupQueries()
     send(queryVfoLock(Rx::Main));
     send(queryVfoLock(Rx::Sub));
     send(queryTxPower());
+    send(queryTxFilter());
     send(queryTuner());
     send(queryMonitor());
     send(queryCwSidetoneVolume());
@@ -2603,6 +2613,30 @@ void OrionBackend::setTxPower(int percent)
     m_rfPowerPercent = std::clamp(percent, 0, 100);
     send(orion::setTxPower(percent));
     send(queryTxPower());
+}
+
+void OrionBackend::setRttyTxFloor(bool on)
+{
+    if (on == m_txFloorWanted) return;
+    m_txFloorWanted = on;
+    if (on) {
+        if (m_txFilterHz < 0) {
+            send(queryTxFilter());   // the reply applies the floor
+        } else if (m_txFilterHz < 2800) {
+            m_txFilterSaved = m_txFilterHz;
+            m_txFloorApplied = true;
+            m_txFilterHz = 2800;
+            send(orion::setTxFilter(2800));
+        }
+        return;
+    }
+    // Put the operator's width back, unless they moved it since.
+    if (m_txFloorApplied && m_txFilterHz == 2800 && m_txFilterSaved >= 900) {
+        m_txFilterHz = m_txFilterSaved;
+        send(orion::setTxFilter(m_txFilterSaved));
+    }
+    m_txFloorApplied = false;
+    m_txFilterSaved = -1;
 }
 
 void OrionBackend::setMicGain(int level)

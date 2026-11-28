@@ -186,3 +186,5 @@ stays retired. Each can be switched off for a session with a connect option
 | `src/gui/SpectrumOverlayMenu.cpp` | A third item, "Orion Console", in the Spectrum combo | The mode is picked where 2D and 3D are |
 | `cmake/AetherOrion.cmake` | `src/gui/orion/OrionPanRenderer.cpp/.h` | The renderer, fork-only |
 | `src/gui/MainWindow_Wiring.cpp`, `src/gui/SpectrumOverlayMenu.cpp/.h` | On the Spectrum combo's change to 3D: `setDssFloorDepth(6)`, `resetDisplay3DSettings()`, the menu's `syncDisplay3D(6, 70, 100)`, and FFT AVG set to 0 through the normal path | Picking 3D opens it as a fresh install would, whatever the sliders drifted to |
+
+- RTTY TX filter floor (2026-11-27): `OrionCat` gained `*TF`/`?TF`/`@TF`; `OrionBackend::setRttyTxFloor` raises the TX width to 2800 Hz for RTTY (panel or contest) and restores it. No Phone applet rows (`hasTxFilterControls` stays false). No upstream file touched.

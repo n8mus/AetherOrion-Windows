@@ -112,6 +112,10 @@ inline constexpr double kS9Dbm = -73.0;
 // program sets it. ?TO answers @TO<n>.
 [[nodiscard]] QByteArray setMonitor(int percent);
 [[nodiscard]] QByteArray queryMonitor();
+// *TF<900..3900>: the radio's TX filter width in Hz, continuous (live-verified
+// in the reference program). ?TF answers @TF<hz>.
+[[nodiscard]] QByteArray setTxFilter(int hz);
+[[nodiscard]] QByteArray queryTxFilter();
 // *UM / *US: the radio's own AF volume per receiver (its speaker/phones).
 // Documented 0..100 but really a byte: *UM100 is only ~40% of full audio
 // (reference program, measured on v3). Percent here, 0..255 on the wire.
@@ -180,9 +184,9 @@ struct TxMeterReply { double forwardWatts; double reflectedWatts; double swr; };
 struct VfoAssignmentReply { char mainRx; char subRx; char tx; };
 // @AL / @AU / @BL / @BU
 struct VfoLockReply { Rx rx; bool locked; };
-// @TP / @TM / @TI / @TO <0..100>, @TS <0..9>
+// @TP / @TM / @TI / @TO <0..100>, @TS <0..9>, @TF <900..3900> Hz
 struct TxLevelReply {
-    enum class Kind { Power, Mic, Aux, Processor, Monitor };
+    enum class Kind { Power, Mic, Aux, Processor, Monitor, TxFilter };
     Kind kind;
     int value;
 };

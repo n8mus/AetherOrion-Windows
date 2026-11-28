@@ -18,6 +18,7 @@
 #include "core/AppSettings.h"
 #include "core/DecoderPcmAdapter.h"
 #include "core/backends/orion/log/LogbookIndex.h"
+#include "core/backends/orion/OrionBackend.h"
 #include "core/backends/orion/rtty/RttyEngine.h"
 #include "gui/AppletPanel.h"
 #include "gui/SpectrumWidget.h"
@@ -46,6 +47,7 @@ using orion::contest::OrionContestRotor;
 using orion::rtty::RttyDeck;
 using orion::rtty::RttyEngine;
 using orion::rtty::OrionRttyTx;
+using orion::OrionBackend;
 
 namespace {
 QPointer<QDockWidget> g_dock;
@@ -123,7 +125,14 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
     // contest is up — unless the operator has changed the mode since.
     auto savedMode = std::make_shared<QString>();      // empty: nothing to restore
     auto appliedMode = std::make_shared<QString>();    // what we set, to see a later change
+    // The TX filter: RTTY wants at least 2800 Hz (the console's rule); the
+    // backend keeps the operator's width and puts it back.
+    const auto txFloor = [model](bool on) {
+        if (auto* ob = model ? dynamic_cast<OrionBackend*>(model->backend()) : nullptr)
+            ob->setRttyTxFloor(on);
+    };
     const auto enterRttyMode = [=] {
+        txFloor(true);
         SliceModel* s = activeSlice ? activeSlice() : nullptr;
         if (!s || !savedMode->isEmpty()) return;
         const QString cur = s->mode().toUpper();
@@ -135,7 +144,9 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
                 .arg(*savedMode), 6000);
     };
     const auto leaveRttyMode = [=](bool stillWanted) {
-        if (stillWanted || savedMode->isEmpty()) return;
+        if (stillWanted) return;
+        txFloor(false);
+        if (savedMode->isEmpty()) return;
         SliceModel* s = activeSlice ? activeSlice() : nullptr;
         if (s && s->mode().toUpper() == *appliedMode) s->setMode(*savedMode);
         savedMode->clear();

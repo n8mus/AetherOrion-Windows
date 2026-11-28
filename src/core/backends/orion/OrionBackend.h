@@ -162,6 +162,9 @@ public:
     void setAtu(bool start, const AetherSDR::TxCoordinator::Operation& operation,
                 const AetherSDR::TxCoordinator::Completion& completion = {}) override;
     void setTxPower(int percent) override;
+    // RTTY wants a wide TX filter (the console's rule): at least 2800 Hz while
+    // on, the operator's width put back when off. Orion only.
+    void setRttyTxFloor(bool on);
     void setMicGain(int level) override;
     void submitTxAudio(const QByteArray& int16Stereo, int sampleRateHz, TxAudioSource source,
                        const TxCoordinator::Context& context) override;
@@ -304,6 +307,10 @@ private:
     qint64 m_lastTxMeterMs = 0;
     int m_radioMicLevel = kDefaultRadioMic;
     int m_radioProcessorLevel = kDefaultRadioProcessor;
+    int m_txFilterHz = -1;          // last @TF reading, -1 unknown
+    int m_txFilterSaved = -1;       // width to restore when the RTTY floor lifts
+    bool m_txFloorWanted = false;   // RTTY is up
+    bool m_txFloorApplied = false;  // we raised it
     int m_pcMicLevel = 50;
     int m_lastMicReading = -1;
     int m_lastAuxReading = -1;
