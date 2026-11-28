@@ -116,6 +116,31 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
     // stay up although the panel's own deck is hidden.
     auto contestListening = std::make_shared<bool>(false);
 
+    // The radio's RTTY mode. The Orion has no RTTY mode of its own: RTTY is
+    // a sideband (the console's rule): the one you are on stays if it is USB
+    // or LSB, anything else (CW, AM, FM) goes to LSB, the convention. What
+    // was there before is put back when neither the panel nor an RTTY
+    // contest is up — unless the operator has changed the mode since.
+    auto savedMode = std::make_shared<QString>();      // empty: nothing to restore
+    auto appliedMode = std::make_shared<QString>();    // what we set, to see a later change
+    const auto enterRttyMode = [=] {
+        SliceModel* s = activeSlice ? activeSlice() : nullptr;
+        if (!s || !savedMode->isEmpty()) return;
+        const QString cur = s->mode().toUpper();
+        if (cur == QLatin1String("USB") || cur == QLatin1String("LSB")) return;
+        *savedMode = s->mode();
+        *appliedMode = QStringLiteral("LSB");
+        s->setMode(*appliedMode);
+        say(QObject::tr("RTTY: the radio goes to LSB (%1 comes back when RTTY closes)")
+                .arg(*savedMode), 6000);
+    };
+    const auto leaveRttyMode = [=](bool stillWanted) {
+        if (stillWanted || savedMode->isEmpty()) return;
+        SliceModel* s = activeSlice ? activeSlice() : nullptr;
+        if (s && s->mode().toUpper() == *appliedMode) s->setMode(*savedMode);
+        savedMode->clear();
+    };
+
     // The tone pair on the pans: the mark and the space, as RF about the
     // dial (LSB puts the higher audio tone lower in RF, USB the other way).
     const auto pushTones = [=](bool shown) {
@@ -329,6 +354,9 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
         if (on) {
             build();
             if (g_dock && !act->isChecked()) g_dock->hide();
+            enterRttyMode();
+        } else {
+            leaveRttyMode(act->isChecked());
         }
         if (!*engine) return;
         SliceModel* s = activeSlice ? activeSlice() : nullptr;
@@ -363,6 +391,7 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
             setOrionContestDeckVisible(false);
 #endif
             build();
+            enterRttyMode();
             SliceModel* s = activeSlice ? activeSlice() : nullptr;
             if (s && *rxAudio) (*rxAudio)->setSlice(s);
             if (*rxAudio) (*rxAudio)->setEnabled(true);
@@ -374,6 +403,7 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
                             "in the passband. F-keys transmit through the SignaLink."), 8000);
         } else if (g_dock) {
             if (*tx && (*tx)->active()) (*tx)->abort(QObject::tr("the RTTY panel closed"));
+            leaveRttyMode(*contestListening);
             if (*engine) (*engine)->setRxEnabled(false);
             if (*rxAudio) (*rxAudio)->setEnabled(false);
             g_dock->hide();

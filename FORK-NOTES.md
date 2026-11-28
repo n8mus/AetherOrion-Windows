@@ -106,7 +106,9 @@ New files that upstream does not have (no merge risk):
   `OrionSkimmerFeed`; Radio Setup -> Orion "Skim RTTY", off by default,
   spots as "RTTY", also on the :7300 feed via `SkimServer::announceRtty`),
   with the console's live CW channel count, and the RY tone lines on the
-  pan. Not yet: the radio's RTTY mode is not set by the deck, the SKIM
+  pan. The RTTY panel and an RTTY contest put the slice on LSB (USB stays USB) and
+  put the old mode back when both are closed (`OrionRttyUi`; the Orion has
+  no RTTY mode of its own). Not yet: the console's TX-filter floor, the SKIM
   menu's reach readout, the RTTY spot filters of the console's spot table. Method: three-way `git merge-file` of
   console base -> console HEAD onto the fork's file, then
   include/namespace/settings fix-ups (QSettings -> AppSettings under
