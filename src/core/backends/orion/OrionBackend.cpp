@@ -1230,7 +1230,7 @@ void OrionBackend::startSdr(const QVariantMap& params)
     // block (step 8).
     startSkimmer(params);
     if (m_skimmer) {
-        m_sdr->setSkimmerSink(m_skimmer->feed(), m_skimmer->viewFeed());
+        m_sdr->setSkimmerSink(m_skimmer->feed(), m_skimmer->viewFeed(), m_skimmer->rttyFeed());
         connect(m_sdr.get(), &Rsp2Receiver::fullSpectrumReady, this,
                 [this](const std::vector<float>& db, qint64 lo) {
             if (m_skimmer) {
@@ -1572,6 +1572,7 @@ void OrionBackend::startSkimmer(const QVariantMap& params)
     auto& settings = AppSettings::instance();
     m_skimmerEnabled = settings.value(QStringLiteral("OrionSkimmerEnabled"), false).toBool();
     m_skimmerCwOnly = settings.value(QStringLiteral("OrionSkimmerCwOnly"), true).toBool();
+    m_skimmerRttyEnabled = settings.value(QStringLiteral("OrionSkimmerRtty"), false).toBool();
     if (params.value(QStringLiteral("orion.skimmer")).toString() == QLatin1String("none")) {
         m_skimmerStatus = tr("off for this connection");
         return;
@@ -1596,6 +1597,18 @@ void OrionBackend::startSkimmer(const QVariantMap& params)
         f.insert(QStringLiteral("wpm"), wpm);
         emit extensionStatus(QStringLiteral("orion"), QStringLiteral("skimmer.spot"), f);
     });
+    // The RTTY bank's finds join the same spot path, marked RTTY; hz is the mark.
+    connect(m_skimmer.get(), &OrionSkimmer::rttySpotFound, this,
+            [this](const QString& call, qint64 hz, bool toMe) {
+        qCInfo(lcOrion).noquote() << "RTTY skimmer:" << call << "on" << hz / 1000.0 << "kHz";
+        QVariantMap f;
+        f.insert(QStringLiteral("call"), call);
+        f.insert(QStringLiteral("freqHz"), hz);
+        f.insert(QStringLiteral("wpm"), 0);
+        f.insert(QStringLiteral("mode"), QStringLiteral("RTTY"));
+        f.insert(QStringLiteral("toMe"), toMe);
+        emit extensionStatus(QStringLiteral("orion"), QStringLiteral("skimmer.spot"), f);
+    });
     qCInfo(lcOrion) << "Skimmer:" << m_skimmer->channelCount() << "channels, telnet port"
                     << m_skimmer->serverPort() << ", cty.dat"
                     << (m_skimmer->callValidatorLoaded() ? "loaded" : "missing")
@@ -1614,10 +1627,14 @@ void OrionBackend::updateSkimmerGate()
     const bool cw = mode && (*mode == Mode::Cw || *mode == Mode::Cwl);
     const bool active = m_skimmerEnabled && !m_radioTx && (cw || !m_skimmerCwOnly);
     m_skimmer->setActive(active);
+    // The RTTY bank has its own switch and is not tied to the CW-only gate;
+    // only the transmitter pauses it.
+    const bool rttyActive = m_skimmerRttyEnabled && !m_radioTx;
+    m_skimmer->setRttyActive(rttyActive);
 #ifdef AETHER_ORION_SDRPLAY
     if (m_sdr) {
         // The channel search reads the whole capture every 2.5 s (console).
-        m_sdr->setFullSpectrumInterval(active ? 2500 : 0);
+        m_sdr->setFullSpectrumInterval((active || rttyActive) ? 2500 : 0);
     }
 #endif
     m_skimmerStatus = !m_skimmerEnabled ? tr("off")
@@ -1684,6 +1701,7 @@ QVariantMap OrionBackend::skimmerState() const
     QVariantMap m;
     m.insert(QStringLiteral("enabled"), m_skimmerEnabled);
     m.insert(QStringLiteral("cwOnly"), m_skimmerCwOnly);
+    m.insert(QStringLiteral("rtty"), m_skimmerRttyEnabled);
     auto& settings = AppSettings::instance();
     m.insert(QStringLiteral("channels"), settings.value(QStringLiteral("OrionSkimmerChannels"), 24).toInt());
     m.insert(QStringLiteral("port"), settings.value(QStringLiteral("OrionSkimmerPort"), 7300).toInt());
@@ -1691,6 +1709,7 @@ QVariantMap OrionBackend::skimmerState() const
     m.insert(QStringLiteral("available"), m_skimmer != nullptr);
     if (m_skimmer) {
         m.insert(QStringLiteral("activeChannels"), m_skimmer->activeChannels());
+        m.insert(QStringLiteral("rttyActiveChannels"), m_skimmer->rttyActiveChannels());
         m.insert(QStringLiteral("serverPort"), m_skimmer->serverPort());
         m.insert(QStringLiteral("serverClients"), m_skimmer->serverClients());
     }
@@ -3050,9 +3069,16 @@ void OrionBackend::invokeExtension(const QString& ns, const QString& verb,
             m_skimmerCwOnly = m.value(QStringLiteral("cwOnly")).toBool();
             settings.setValue(QStringLiteral("OrionSkimmerCwOnly"), m_skimmerCwOnly);
         }
+        if (m.contains(QStringLiteral("rtty"))) {
+            m_skimmerRttyEnabled = m.value(QStringLiteral("rtty")).toBool();
+            settings.setValue(QStringLiteral("OrionSkimmerRtty"), m_skimmerRttyEnabled);
+        }
         if (m.contains(QStringLiteral("channels"))) {
-            settings.setValue(QStringLiteral("OrionSkimmerChannels"),
-                              std::clamp(m.value(QStringLiteral("channels")).toInt(), 4, 64));
+            const int n = std::clamp(m.value(QStringLiteral("channels")).toInt(), 4, 64);
+            settings.setValue(QStringLiteral("OrionSkimmerChannels"), n);
+            if (m_skimmer) {
+                m_skimmer->setChannelCount(n);   // live, no reconnect
+            }
         }
         if (m.contains(QStringLiteral("port"))) {
             settings.setValue(QStringLiteral("OrionSkimmerPort"),

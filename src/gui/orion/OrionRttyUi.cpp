@@ -20,6 +20,7 @@
 #include "core/backends/orion/log/LogbookIndex.h"
 #include "core/backends/orion/rtty/RttyEngine.h"
 #include "gui/AppletPanel.h"
+#include "gui/SpectrumWidget.h"
 #include "gui/orion/OrionContestHost.h"
 #ifdef AETHER_ORION_CONTEST
 #include "gui/orion/OrionContestUi.h"
@@ -111,6 +112,31 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
     auto engine = std::make_shared<QPointer<RttyEngine>>();
     auto rxAudio = std::make_shared<std::unique_ptr<DecoderAudioModel>>();
     auto tx = std::make_shared<QPointer<OrionRttyTx>>();
+    // An RTTY contest is listening (the contest deck's seam): the RY lines
+    // stay up although the panel's own deck is hidden.
+    auto contestListening = std::make_shared<bool>(false);
+
+    // The tone pair on the pans: the mark and the space, as RF about the
+    // dial (LSB puts the higher audio tone lower in RF, USB the other way).
+    const auto pushTones = [=](bool shown) {
+        double loMhz = 0.0, hiMhz = 0.0;
+        bool on = false;
+        SliceModel* s = activeSlice ? activeSlice() : nullptr;
+        if (shown && s && *engine) {
+            const auto& st = (*engine)->settings();
+            const double dial = s->frequency();
+            const bool lsb = s->mode().toUpper().startsWith(QLatin1String("LSB"));
+            const double mark = (*engine)->effectiveMarkHz();
+            const double space = mark + st.shiftHz;
+            const double sign = lsb ? -1.0 : 1.0;
+            loMhz = dial + sign * mark / 1e6;
+            hiMhz = dial + sign * space / 1e6;
+            on = true;
+        }
+        for (auto* pan : window->findChildren<SpectrumWidget*>()) {
+            pan->setOrionDigiTones(on, loMhz, hiMhz);
+        }
+    };
 
     const auto build = [=] {
         if (*deck) return;
@@ -268,6 +294,7 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
         auto* feed = new QTimer(d);
         feed->setInterval(1000);
         QObject::connect(feed, &QTimer::timeout, d, [=] {
+            pushTones((*deck)->isVisible() || *contestListening);
             if (!(*deck)->isVisible()) return;
             SliceModel* s = activeSlice ? activeSlice() : nullptr;
             (*deck)->setRig(rigHz(), QStringLiteral("RTTY"));
@@ -298,6 +325,7 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
         return *engine;
     };
     g_listenFn = [=](bool on) {
+        *contestListening = on;
         if (on) {
             build();
             if (g_dock && !act->isChecked()) g_dock->hide();

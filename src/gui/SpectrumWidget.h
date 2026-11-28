@@ -1161,6 +1161,8 @@ private:
     void drawTnfMarkers(QPainter& p, const QRect& specRect,
                         const QRect& wfRect = QRect());
     void drawSpotMarkers(QPainter& p, const QRect& specRect);
+    // AetherSDR Orion fork (FORK-NOTES.md): the RTTY deck's tone pair.
+    void drawOrionDigiTones(QPainter& p, const QRect& specRect);
     void drawSwrSweep(QPainter& p, const QRect& specRect);
     void drawAutoSqlFloor(QPainter& p, const QRect& specRect);
     void drawSquelchLine(QPainter& p, const QRect& specRect);
@@ -1581,6 +1583,15 @@ private:
 
     // Pixel x coordinate for a given frequency in MHz (0 = left edge).
     int mhzToX(double mhz) const;
+public:
+    // AetherSDR Orion fork: the RTTY deck's tone pair, two thin dashed lines
+    // ("RY") where the modem listens and transmits (RF, MHz). Off by default;
+    // only the fork's RTTY panel / RTTY contest turns it on.
+    void setOrionDigiTones(bool on, double loMhz, double hiMhz);
+private:
+    bool m_orionTonesOn{false};
+    double m_orionToneLoMhz{0.0};
+    double m_orionToneHiMhz{0.0};
     // Convert pixel x back to MHz.
     double xToMhz(int x) const;
     // m_bandwidthMhz narrowed by kEdgeTaperFraction when m_edgeTaperEnabled,

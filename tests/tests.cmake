@@ -9652,6 +9652,16 @@ if(AETHER_BACKEND_ORION AND UNIX AND NOT APPLE)
     add_test(NAME orion_rtty_test COMMAND orion_rtty_test --quick)
     set_tests_properties(orion_rtty_test PROPERTIES TIMEOUT 300)
 
+    # The RTTY skimmer (contest sync step 5): five synthetic stations on a
+    # 1 MS/s 20 m scene, spotted on their mark; needs the RSP2 build's fftw3f.
+    if(AETHER_ORION_SDRPLAY)
+        add_executable(orion_rttyskim_test tests/orion_rttyskim_test.cpp)
+        target_include_directories(orion_rttyskim_test PRIVATE src)
+        target_link_libraries(orion_rttyskim_test PRIVATE aethercore Qt6::Core)
+        add_test(NAME orion_rttyskim_test COMMAND orion_rttyskim_test)
+        set_tests_properties(orion_rttyskim_test PROPERTIES TIMEOUT 300)
+    endif()
+
     # The RTTY deck offscreen: AFSK from the modulator through the engine
     # into the read pane, the shared QSO record, F-keys asking to send.
     if(AETHER_ORION_CONTEST)

@@ -151,8 +151,14 @@ QWidget* buildOrionSetupPage(RadioModel* model)
     auto* skimCwOnly = new QCheckBox(QObject::tr("Pause outside CW"));
     skimCwOnly->setToolTip(QObject::tr("Stop decoding while the radio is in SSB, AM or FM; "
                                        "resume as soon as it is back in CW."));
+    auto* skimRtty = new QCheckBox(QObject::tr("Skim RTTY (45.45 Bd, 170 Hz)"));
+    skimRtty->setToolTip(QObject::tr("A second bank reads the band's RTTY window: 16 channels "
+                                     "on a slowed-down copy of the RSP2 stream. Finds appear "
+                                     "as spots and on the same telnet feed. Off by default; it "
+                                     "pauses only while transmitting, not outside CW."));
     skimLay->addWidget(skimEnabled);
     skimLay->addWidget(skimCwOnly);
+    skimLay->addWidget(skimRtty);
     auto* skimForm = new QFormLayout;
     auto* skimChannels = new QSpinBox;
     skimChannels->setRange(4, 64);
@@ -163,8 +169,8 @@ QWidget* buildOrionSetupPage(RadioModel* model)
     skimForm->addRow(QObject::tr("Telnet port:"), skimPort);
     skimLay->addLayout(skimForm);
     auto* skimNote = new QLabel(QObject::tr(
-        "Channels, port and the decoder choice take effect at the next connect. "
-        "24 channels use more than one CPU core."));
+        "The channel count changes at once; the port and the decoder choice take "
+        "effect at the next connect. 24 channels use more than one CPU core."));
     skimNote->setWordWrap(true);
     skimLay->addWidget(skimNote);
     auto* skimStatus = new QLabel;
@@ -231,7 +237,8 @@ QWidget* buildOrionSetupPage(RadioModel* model)
     const auto fillSkimmer = [=](const QVariantMap& m) {
         {
             const QSignalBlocker b1(skimEnabled), b2(skimCwOnly), b4(skimChannels),
-                b5(skimPort);
+                b5(skimPort), b6(skimRtty);
+            skimRtty->setChecked(m.value(QStringLiteral("rtty")).toBool());
             skimEnabled->setChecked(m.value(QStringLiteral("enabled")).toBool());
             skimCwOnly->setChecked(m.value(QStringLiteral("cwOnly"), true).toBool());
             skimChannels->setValue(m.value(QStringLiteral("channels"), 24).toInt());
@@ -243,6 +250,10 @@ QWidget* buildOrionSetupPage(RadioModel* model)
         } else {
             text += QObject::tr("; %1 channel(s) decoding")
                         .arg(m.value(QStringLiteral("activeChannels")).toInt());
+            if (m.value(QStringLiteral("rtty")).toBool()) {
+                text += QObject::tr("; RTTY: %1 channel(s)")
+                            .arg(m.value(QStringLiteral("rttyActiveChannels")).toInt());
+            }
             const int port = m.value(QStringLiteral("serverPort")).toInt();
             text += port > 0 ? QObject::tr("; telnet feed on localhost:%1, %2 client(s)")
                                    .arg(port)
@@ -298,6 +309,8 @@ QWidget* buildOrionSetupPage(RadioModel* model)
                      [=](bool on) { setSkimmer(QStringLiteral("enabled"), on); });
     QObject::connect(skimCwOnly, &QCheckBox::toggled, page,
                      [=](bool on) { setSkimmer(QStringLiteral("cwOnly"), on); });
+    QObject::connect(skimRtty, &QCheckBox::toggled, page,
+                     [=](bool on) { setSkimmer(QStringLiteral("rtty"), on); });
     QObject::connect(skimChannels, &QSpinBox::editingFinished, page,
                      [=] { setSkimmer(QStringLiteral("channels"), skimChannels->value()); });
     QObject::connect(skimPort, &QSpinBox::editingFinished, page,

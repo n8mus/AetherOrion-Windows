@@ -14660,6 +14660,7 @@ void SpectrumWidget::renderGpuFrame(QRhiCommandBuffer* cb,
                 drawBandPlan(frequencyPainter, specRect);
             }
             drawTnfMarkers(frequencyPainter, specRect, wfRect);
+            drawOrionDigiTones(frequencyPainter, specRect);
             if (m_showSpots || m_showSHistory) {
                 drawSpotMarkers(frequencyPainter, specRect);
             }
@@ -15922,6 +15923,7 @@ void SpectrumWidget::paintEvent(QPaintEvent* ev)
             p, buildDssDepthGeometry(specRect, dssFrameFloorDbm));
     }
     drawTnfMarkers(p, specRect, wfRect);
+    drawOrionDigiTones(p, specRect);
     if (m_showSpots || m_showSHistory) drawSpotMarkers(p, specRect);
     drawSwrSweep(p, specRect);
     drawSliceMarkers(p, specRect, wfRect);
@@ -16550,6 +16552,37 @@ void SpectrumWidget::setTnfGlobalEnabled(bool on)
 {
     m_tnfGlobalEnabled = on;
     markOverlayDirty();
+}
+
+// AetherSDR Orion fork: the console's "RY" tone-pair lines (two thin dashed
+// lines across the spectrum where the RTTY modem listens and transmits).
+void SpectrumWidget::setOrionDigiTones(bool on, double loMhz, double hiMhz)
+{
+    if (on == m_orionTonesOn && loMhz == m_orionToneLoMhz && hiMhz == m_orionToneHiMhz) {
+        return;
+    }
+    m_orionTonesOn = on;
+    m_orionToneLoMhz = loMhz;
+    m_orionToneHiMhz = hiMhz;
+    update();
+}
+
+void SpectrumWidget::drawOrionDigiTones(QPainter& p, const QRect& specRect)
+{
+    if (!m_orionTonesOn) return;
+    const int xa = mhzToX(m_orionToneLoMhz);
+    const int xb = mhzToX(m_orionToneHiMhz);
+    p.save();
+    p.setClipRect(specRect);
+    p.setPen(QPen(QColor(240, 120, 120, 200), 1, Qt::DashLine));
+    for (const int x : {xa, xb}) {
+        if (x >= specRect.left() && x <= specRect.right()) {
+            p.drawLine(x, specRect.top(), x, specRect.bottom());
+        }
+    }
+    p.setPen(QColor(240, 120, 120));
+    p.drawText(std::max(xa, xb) + 3, specRect.bottom() - 18, QStringLiteral("RY"));
+    p.restore();
 }
 
 void SpectrumWidget::drawTnfMarkers(QPainter& p, const QRect& specRect,

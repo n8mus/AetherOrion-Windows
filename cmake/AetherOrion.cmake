@@ -218,7 +218,9 @@ else()
             src/core/backends/orion/SdrPlayApi.cpp
             src/core/backends/orion/SdrPlayApi.h
             src/core/backends/orion/skimmer/SkimStft.cpp
-            src/core/backends/orion/skimmer/SkimStft.h)
+            src/core/backends/orion/skimmer/SkimStft.h
+            src/core/backends/orion/rtty/RttySkimmer.cpp
+            src/core/backends/orion/rtty/RttySkimmer.h)
     endif()
 endif()
 

@@ -380,6 +380,7 @@ private:
     std::unique_ptr<OrionSkimmer> m_skimmer;
     bool m_skimmerEnabled = false;      // the operator's switch (persisted)
     bool m_skimmerCwOnly = true;        // pause outside CW (console default)
+    bool m_skimmerRttyEnabled = false;  // the RTTY skimmer's own switch (persisted, off)
     QString m_skimmerStatus;
     // Per-slice monitor controls, applied in the speaker mix only (the
     // per-slice feed stays pre-mute, pre-gain, for TCI and decoders).

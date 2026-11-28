@@ -25,6 +25,9 @@ class CtyDatParser;
 namespace AetherSDR::orion {
 
 class OrionSkimmerFeed;
+namespace rtty {
+class RttySkimmer;
+}
 namespace skim {
 class SkimmerEngine;
 class SkimServer;
@@ -58,6 +61,18 @@ public:
     // The RSP2 feeds: hand both to Rsp2Receiver::setSkimmerSink.
     [[nodiscard]] OrionSkimmerFeed* feed() const { return m_feed.get(); }
     [[nodiscard]] OrionSkimmerFeed* viewFeed() const { return m_viewFeed.get(); }
+    // The RTTY skimmer's feed (the third sink); null without the RSP2.
+    [[nodiscard]] OrionSkimmerFeed* rttyFeed() const { return m_rttyFeed.get(); }
+
+    // The RTTY skimmer (contest sync step 5): the CW skimmer's idea for
+    // 45.45 Bd / 170 Hz RTTY, on its own switch (off by default). Its finds
+    // arrive as rttySpotFound and also go out on the telnet feed.
+    void setRttyActive(bool active);
+    [[nodiscard]] bool isRttyActive() const;
+    [[nodiscard]] int rttyActiveChannels() const;
+    [[nodiscard]] rtty::RttySkimmer* rttySkimmer() const { return m_rtty; }
+    // The CW bank's size, live (4..64).
+    void setChannelCount(int channels);
 
     // For the band map and SKIM waterfall windows (GUI thread).
     [[nodiscard]] skim::SkimmerEngine* engine() const { return m_engine.get(); }
@@ -80,6 +95,7 @@ public:
 
 signals:
     void spotFound(const QString& call, qint64 hz, int wpm);
+    void rttySpotFound(const QString& call, qint64 markHz, bool toMe);
 
 private:
     std::unique_ptr<skim::SkimmerEngine> m_engine;
@@ -88,6 +104,9 @@ private:
     // without the SDRplay headers needs no SkimStft destructor.
     skim::SkimStft* m_stft = nullptr;
     std::unique_ptr<OrionSkimmerFeed> m_viewFeed;
+    // A QObject child (built only with the RSP2, like the STFT).
+    rtty::RttySkimmer* m_rtty = nullptr;
+    std::unique_ptr<OrionSkimmerFeed> m_rttyFeed;
     std::unique_ptr<skim::SkimServer> m_server;
     std::unique_ptr<CtyDatParser> m_cty;
     Settings m_settings;

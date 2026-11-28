@@ -414,10 +414,60 @@ void testViewFeed(const QString& ctyPath)
 
 }  // namespace
 
+// The bank's size is the operator's choice (SKIM ▾ → CW channels) and
+// changes while the IQ runs: the engine always holds kMaxChannels decoders
+// and uses the first N. Growing must let the next spectrum pass park the
+// new ones; shrinking must free what lies past the new count.
+void testChannels() {
+    int bad = 0;
+    const auto expect = [&](bool ok, const char* what) {
+        if (!ok) { std::printf("  FAIL channels: %s\n", what); ++bad; }
+    };
+    expect(SkimmerEngine::threadsFor(24) == 4, "24 channels -> 4 threads");
+    expect(SkimmerEngine::threadsFor(36) == 5, "36 -> 5");
+    expect(SkimmerEngine::threadsFor(48) == 6, "48 -> 6");
+    expect(SkimmerEngine::threadsFor(64) == 8, "64 -> 8");
+    const double rate = 1000000.0;
+    const qint64 dial = 14030000;
+    const int loOff = 260000, n = 16384;
+    const double binHz = rate / n;
+    // Forty carriers, 1.5 kHz apart, up the 20 m CW window.
+    std::vector<float> db(n, -120.0f);
+    for (int i = 0; i < 40; ++i) {
+        const qint64 hz = 14003000 + i * 1500;
+        const int bin = n / 2 + int(std::lround(double(hz - dial - loOff) / binHz));
+        db[bin] = -70.0f;
+        db[bin - 1] = db[bin + 1] = -80.0f;
+    }
+    const auto busy = [](const SkimmerEngine& e) {
+        int k = 0;
+        for (const auto& c : e.channelInfo()) if (c.active) ++k;
+        return k;
+    };
+    SkimmerEngine eng(rate, 24);
+    eng.setEnabled(true);
+    expect(eng.channelCount() == 24 && eng.channelInfo().size() == 24, "built at 24");
+    eng.updateFromSpectrum(db, int(rate), dial, loOff);
+    expect(busy(eng) == 24, "24 channels: 24 of the 40 carriers taken");
+    eng.setChannelCount(48);
+    expect(eng.channelCount() == 48, "raised to 48");
+    eng.updateFromSpectrum(db, int(rate), dial, loOff);
+    expect(busy(eng) == 40, "48 channels: all 40 carriers taken");
+    eng.setChannelCount(36);
+    expect(eng.channelInfo().size() == 36 && busy(eng) == 36, "cut to 36: the rest freed");
+    eng.setChannelCount(500);
+    expect(eng.channelCount() == SkimmerEngine::kMaxChannels, "clamped at the bank's size");
+    eng.setChannelCount(24);
+    eng.updateFromSpectrum(db, int(rate), dial, loOff);
+    expect(busy(eng) == 24, "back to 24: full, no more");
+    g_failures += bad;
+}
+
 int main(int argc, char** argv)
 {
     QCoreApplication app(argc, argv);
     testEngine();
+    testChannels();
     testServer();
     testGlue(QStringLiteral(ORION_TEST_CTY_DAT));
 #ifdef AETHER_ORION_SDRPLAY

@@ -3,6 +3,9 @@
 #include "core/CtyDatParser.h"
 #include "core/backends/orion/MasterScp.h"
 #include "core/backends/orion/OrionSkimmerFeed.h"
+#ifdef AETHER_ORION_SDRPLAY
+#include "core/backends/orion/rtty/RttySkimmer.h"
+#endif
 #include "core/backends/orion/skimmer/SkimServer.h"
 #include "core/backends/orion/skimmer/SkimmerEngine.h"
 #ifdef AETHER_ORION_SDRPLAY
@@ -49,6 +52,27 @@ OrionSkimmer::OrionSkimmer(double inputRate, const Settings& settings, QObject* 
 
     connect(m_engine.get(), &skim::SkimmerEngine::spotFound, this, &OrionSkimmer::spotFound);
     m_feed->start();
+
+    // The RTTY bank: IQ in on its own feed (no LO gate: it follows the LO
+    // itself), the same cty.dat and MASTER.SCP checks as the CW bank.
+#ifdef AETHER_ORION_SDRPLAY
+    m_rtty = new rtty::RttySkimmer(inputRate, 16, this);
+    if (m_ctyLoaded) {
+        CtyDatParser* cty = m_cty.get();
+        m_rtty->setCallValidator([cty](const QString& call) {
+            return cty->entityForCallsign(call) != nullptr;
+        });
+    }
+    m_rtty->setKnownCalls(known);
+    m_rtty->setMyCall(settings.spotterCall);
+    rtty::RttySkimmer* rtty = m_rtty;
+    m_rttyFeed = std::make_unique<OrionSkimmerFeed>(
+        [rtty](const std::complex<float>* d, std::size_t n) { rtty->processIq(d, n); },
+        /*gateOnLayoutLo=*/false);
+    m_rttyFeed->setPaused(true);
+    m_rttyFeed->start();
+    connect(m_rtty, &rtty::RttySkimmer::spotFound, this, &OrionSkimmer::rttySpotFound);
+#endif
 #ifdef AETHER_ORION_SDRPLAY
     // The SKIM waterfall's STFT, on its own feed thread (stage 2).
     m_stft = new skim::SkimStft(inputRate, this);
@@ -74,6 +98,9 @@ OrionSkimmer::~OrionSkimmer()
 {
     // The feeds' workers call into the engine and the STFT: they stop first.
     m_feed->stop();
+    if (m_rttyFeed) {
+        m_rttyFeed->stop();
+    }
     if (m_viewFeed) {
         m_viewFeed->stop();
     }
@@ -100,6 +127,14 @@ bool OrionSkimmer::startServer(QString* error)
     }
     connect(m_engine.get(), &skim::SkimmerEngine::spotFound, m_server.get(),
             &skim::SkimServer::announce);
+#ifdef AETHER_ORION_SDRPLAY
+    if (m_rtty) {
+        connect(m_rtty, &rtty::RttySkimmer::spotFound, m_server.get(),
+                [srv = m_server.get()](const QString& call, qint64 hz, bool) {
+                    srv->announceRtty(call, hz);
+                });
+    }
+#endif
     return true;
 }
 
@@ -133,11 +168,59 @@ bool OrionSkimmer::isActive() const
 void OrionSkimmer::onFullSpectrum(const std::vector<float>& db, int spanHz, qint64 loHz,
                                   qint64 dialHz)
 {
+#ifdef AETHER_ORION_SDRPLAY
+    if (m_rtty && m_rtty->enabled()) {
+        // Follows the dial and the LO, expires channels, parks free ones on
+        // new finds (the console ran this once a second; the capture
+        // spectrum arrives every 2.5 s while either bank is on).
+        m_rtty->update(dialHz, static_cast<int>(loHz - dialHz), spanHz);
+    }
+#endif
     if (!m_engine->enabled()) {
         return;
     }
     m_engine->updateFromSpectrum(db, spanHz, dialHz, static_cast<int>(loHz - dialHz));
     m_feed->setLayoutLo(loHz);
+}
+
+void OrionSkimmer::setRttyActive(bool active)
+{
+#ifdef AETHER_ORION_SDRPLAY
+    if (!m_rtty || active == m_rtty->enabled()) {
+        return;
+    }
+    m_rtty->setEnabled(active);        // off frees every channel
+    m_rttyFeed->setPaused(!active);
+#else
+    Q_UNUSED(active)
+#endif
+}
+
+bool OrionSkimmer::isRttyActive() const
+{
+#ifdef AETHER_ORION_SDRPLAY
+    return m_rtty && m_rtty->enabled();
+#else
+    return false;
+#endif
+}
+
+int OrionSkimmer::rttyActiveChannels() const
+{
+    int n = 0;
+#ifdef AETHER_ORION_SDRPLAY
+    if (m_rtty) {
+        for (const auto& c : m_rtty->channelInfo()) {
+            n += c.active ? 1 : 0;
+        }
+    }
+#endif
+    return n;
+}
+
+void OrionSkimmer::setChannelCount(int channels)
+{
+    m_engine->setChannelCount(std::clamp(channels, 4, 64));
 }
 
 int OrionSkimmer::activeChannels() const

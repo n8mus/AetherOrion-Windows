@@ -725,7 +725,10 @@ void MainWindow::wireSpotSubsystem()
                 spot.dxCall = f.value(QStringLiteral("call")).toString();
                 spot.freqMhz = f.value(QStringLiteral("freqHz")).toDouble() / 1e6;
                 const int wpm = f.value(QStringLiteral("wpm")).toInt();
-                spot.comment = wpm > 0 ? QStringLiteral("CW %1 WPM").arg(wpm)
+                const bool rtty = f.value(QStringLiteral("mode")).toString()
+                                  == QLatin1String("RTTY");
+                spot.comment = rtty ? QStringLiteral("RTTY")
+                             : wpm > 0 ? QStringLiteral("CW %1 WPM").arg(wpm)
                                        : QStringLiteral("CW");
                 spot.utcTime = QDateTime::currentDateTimeUtc().time();
                 spot.source = QStringLiteral("Skimmer");

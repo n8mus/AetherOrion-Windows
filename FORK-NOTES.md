@@ -34,6 +34,7 @@ possible merge conflict when pulling from `upstream`.
 | `src/models/CwRxModel.cpp` | Under `AETHER_BACKEND_ORION`: `orion-fldigi` in `availableBackends()` and `makeBackend()`, plus one include | The Orion console's two CW readers join AetherSDR's own in the reader's decoder list |
 | `src/gui/AppletPanel.cpp/.h` | Under `AETHER_BACKEND_ORION`: the `ROT` applet entry (the DCU-3 rotor tile) beside `GHE`, its bar-order slot and its palette category | The operator asked for the rotor on the right-hand panel, in the same shape as the Green Heron tile |
 | `src/gui/MainWindow.cpp` | Under `AETHER_BACKEND_ORION`: hands the rotor tile the radio model after the panel is built | The panel is built before any radio exists |
+| `src/gui/SpectrumWidget.cpp/.h` | `setOrionDigiTones()`, `drawOrionDigiTones()` and two one-line calls beside the two `drawTnfMarkers()` calls | The console's "RY" tone-pair lines on the pan: two thin dashed lines where the RTTY modem listens and transmits. Off unless the fork's RTTY panel or an RTTY contest turns them on |
 | `src/gui/SpectrumWidget.cpp/.h` | Three colour schemes appended to `WfColorScheme` (Enhanced, Classic, Thermal) with their names and theme tokens | The console's palettes, offered beside AetherSDR's own. Appended, never reordered: the scheme is stored by index |
 | `resources/themes/default-dark.json`, `src/core/ThemeSeedGenerated.cpp` | Three colormaps (`enhanced`, `classic`, `thermal`) | The palettes above; regenerated with `tools/gen_theme_seed.py` |
 | `src/gui/MainWindow_Wiring.cpp` | `requestZeroBeatForSlice()` extracted from the VfoWidget lambda | The CW window's 0-BEAT button and the VFO box's run one implementation |
@@ -101,8 +102,12 @@ New files that upstream does not have (no merge risk):
   (`OrionRttyUi`'s seam; `OrionContestUi` arms contest tuning once a
   second while an RTTY contest is up). The RTTY panel's deck is merged
   too (`OrionRttyTuneWidget.h` is the bars widget the console moved out
-  of the deck). Not yet: the radio's RTTY mode is not set by the deck,
-  the RTTY skimmer, RY lines on the pan. Method: three-way `git merge-file` of
+  of the deck). The RTTY skimmer is in too (`rtty/RttySkimmer`, on a third
+  `OrionSkimmerFeed`; Radio Setup -> Orion "Skim RTTY", off by default,
+  spots as "RTTY", also on the :7300 feed via `SkimServer::announceRtty`),
+  with the console's live CW channel count, and the RY tone lines on the
+  pan. Not yet: the radio's RTTY mode is not set by the deck, the SKIM
+  menu's reach readout, the RTTY spot filters of the console's spot table. Method: three-way `git merge-file` of
   console base -> console HEAD onto the fork's file, then
   include/namespace/settings fix-ups (QSettings -> AppSettings under
   `OrionContest/`).
