@@ -1246,7 +1246,9 @@ public:
             if (QLabel* l = m_results.value(svc)) {
                 l->setText((ok ? tr("OK: %1") : tr("Failed: %1")).arg(detail));
             }
+            refreshPending();
         });
+        refreshPending();
         connect(book->uploadSecrets(), &OrionUploadSecrets::saveFailed, this,
                 [this](const QString& key, const QString& reason) {
             m_traffic->addItem(tr("keychain: could not save %1 (%2)").arg(key, reason));
@@ -1311,11 +1313,36 @@ private:
         connect(b, &QPushButton::clicked, this, [run] { run(); });
         auto* row = new QHBoxLayout;
         row->addWidget(b);
+        if (svc == QLatin1String("eqsl") || svc == QLatin1String("qrz")
+            || svc == QLatin1String("hrdlog")) {
+            auto* sy = new QPushButton(tr("Sync"));
+            sy->setToolTip(tr("Send every QSO this service has not acknowledged\n"
+                              "(the number is how many are waiting). Stops on the\n"
+                              "first failure; the services dedupe, so a QSO they\n"
+                              "already hold just answers 'duplicate'."));
+            m_syncBtns.insert(svc, sy);
+            connect(sy, &QPushButton::clicked, this, [this, svc] {
+                m_book->uploader()->syncService(svc);
+                refreshPending();
+            });
+            row->addWidget(sy);
+        }
         row->addWidget(resultLabel(svc), 1);
         form->addRow(row);
     }
 
+    void refreshPending()
+    {
+        auto* up = m_book->uploader();
+        if (!up) return;
+        for (auto it = m_syncBtns.begin(); it != m_syncBtns.end(); ++it) {
+            const int n = up->pendingCount(it.key());
+            it.value()->setText(n > 0 ? tr("Sync (%1)").arg(n) : tr("Sync"));
+        }
+    }
+
     OrionLogbook* m_book;
+    QHash<QString, QPushButton*> m_syncBtns;
     QListWidget* m_traffic = nullptr;
     QHash<QString, QLabel*> m_results;
 };

@@ -97,6 +97,7 @@ public:
     // 'E' last attempt failed (retried later).
     bool setUploadState(qint64 id, const QString& svc, QChar st);
     QList<Qso> pendingUploads(const QString& svc, int limit = 50) const;
+    int pendingCount(const QString& svc) const;   // unsent + failed
 
 signals:
     void changed();                        // any insert/update/delete/import

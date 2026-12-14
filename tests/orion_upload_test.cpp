@@ -265,6 +265,39 @@ int main(int argc, char** argv)
           "POST with the upload code, App=AetherSDR");
     setCfg(QStringLiteral("hrdlog/enabled"), false);
 
+    std::printf("-- the Sync button: the whole backlog, in batches, stops on a failure\n");
+    setCfg(QStringLiteral("eqsl/enabled"), true);
+    web.reply = "Result: 1 out of 1 records added";
+    for (int i = 0; i < 25; ++i) {
+        const QByteArray c = "K" + QByteArray::number(i) + "ZZ";
+        addQso(db, c.constData());
+    }
+    const int backlog = up.pendingCount(QStringLiteral("eqsl"));
+    check(backlog >= 25, "the pending count sees the backlog");
+    const qsizetype sweepBefore = web.requests.size();
+    up.syncService(QStringLiteral("eqsl"));
+    QElapsedTimer sweepTimer;
+    sweepTimer.start();
+    while (up.pendingCount(QStringLiteral("eqsl")) > 0 && sweepTimer.elapsed() < 12000)
+        QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+    check(up.pendingCount(QStringLiteral("eqsl")) == 0, "Sync sent everything past the first 10");
+    check(web.requests.size() - sweepBefore == backlog, "one request per pending QSO");
+    results.clear();
+    up.syncService(QStringLiteral("eqsl"));
+    check(!results.isEmpty() && results.last().at(2).toString().contains("nothing pending"),
+          "with nothing pending Sync says so");
+    for (int i = 0; i < 25; ++i) {
+        const QByteArray c = "J" + QByteArray::number(i) + "ZZ";
+        addQso(db, c.constData());
+    }
+    web.reply = "Error: No such Username/Password found";
+    const qsizetype beforeFail = web.requests.size();
+    up.syncService(QStringLiteral("eqsl"));
+    pump(3500);
+    check(web.requests.size() - beforeFail == 10, "a failed batch ends the sweep (no second batch)");
+    check(up.pendingCount(QStringLiteral("eqsl")) == 25, "the failures stay pending for Retry");
+    setCfg(QStringLiteral("eqsl/enabled"), false);
+
     std::printf("-- LoTW: tqsl batch and QSL download\n");
     const QString fakeTqsl = dir.filePath("tqsl");
     const QString argsFile = dir.filePath("tqsl-args");
