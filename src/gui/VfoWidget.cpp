@@ -771,6 +771,16 @@ VfoWidget::~VfoWidget()
     delete m_collapsedFreqLabel.data();
 }
 
+void VfoWidget::insertTuningIndicator(QWidget* bar)
+{
+    if (!bar || !m_freqRowLayout) {
+        return;
+    }
+    bar->setParent(this);
+    // Left of the frequency readout (the last item of the row).
+    m_freqRowLayout->insertWidget(m_freqRowLayout->count() - 1, bar, 0, Qt::AlignVCenter);
+}
+
 void VfoWidget::buildUI()
 {
     auto* root = new QVBoxLayout(this);
@@ -1156,6 +1166,7 @@ void VfoWidget::buildUI()
         freqRow->addWidget(m_radeStatusLabel);
 #endif
         freqRow->addStretch(1);
+        m_freqRowLayout = freqRow;  // N8EM fork: insertTuningIndicator()
         freqRow->addWidget(m_freqStack);
         root->addLayout(freqRow);
     }

@@ -34,6 +34,7 @@ class QHideEvent;
 class QResizeEvent;
 class QShowEvent;
 
+class QHBoxLayout;  // N8EM fork: the tuning indicator slot
 namespace AetherSDR {
 
 class SliceModel;
@@ -283,6 +284,10 @@ public:
     void setPlayEnabled(bool enabled);
     void beginDirectEntry(QString source = QStringLiteral("vfo-direct-entry"));
     QLabel* freqLabel() const { return m_freqLabel; }
+    // N8EM fork: a slot left of the frequency readout for the CW/RTTY tuning
+    // indicator's bar (gui/orion/OrionTuningIndicatorUi). The widget is the
+    // fork's; the flag only lays it out.
+    void insertTuningIndicator(QWidget* bar);
 
     bool isCollapsed() const { return m_collapsed; }
     void setCollapsed(bool collapsed);
@@ -478,6 +483,7 @@ private:
     QPushButton* m_rxAntBtn{nullptr};
     QPushButton* m_txAntBtn{nullptr};
     QLabel*      m_filterWidthLbl{nullptr};
+    QHBoxLayout* m_freqRowLayout{nullptr};
     QPushButton* m_splitBadge{nullptr};
     QPushButton* m_txBadge{nullptr};
     QLabel*      m_sliceBadge{nullptr};

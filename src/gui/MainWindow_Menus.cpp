@@ -40,6 +40,7 @@
 #include "gui/orion/OrionContestUi.h"
 #include "gui/orion/OrionRttyUi.h"
 #endif
+#include "gui/orion/OrionTuningIndicatorUi.h"
 #endif
 #include "DxClusterDialog.h"
 #include "HelpDialog.h"
@@ -1186,6 +1187,10 @@ void MainWindow::buildMenuBar()
                                          .arg(call)
                                          .arg(freqMhz, 0, 'f', 6), 4000);
         });
+    // N8EM fork: the VFO flag's CW/RTTY tuning indicator (FORK-NOTES.md).
+#ifdef AETHER_BACKEND_ORION
+    installOrionTuningIndicator(this, &m_radioModel, [this] { return activeSlice(); });
+#endif
     // N8EM fork: the RTTY deck under the spectrum (FORK-NOTES.md).
     installOrionRttyDeck(this, toolsMenu, &m_radioModel, m_audio,
         [this] { return activeSlice(); },

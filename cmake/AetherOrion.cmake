@@ -33,6 +33,8 @@ else()
         src/core/backends/orion/OrionCwDaemon.h
         src/core/backends/orion/OrionPatMonitor.cpp
         src/core/backends/orion/OrionPatMonitor.h
+        src/core/backends/orion/OrionTuningEstimator.cpp
+        src/core/backends/orion/OrionTuningEstimator.h
         src/core/backends/orion/CwMacros.cpp
         src/core/backends/orion/CwMacros.h
         src/core/backends/orion/OrionCwRxBackend.cpp
@@ -165,6 +167,12 @@ else()
     target_sources(AetherSDR PRIVATE
         src/gui/orion/OrionSetupPage.cpp
         src/gui/orion/OrionSetupPage.h
+        src/gui/orion/OrionTuningIndicatorBar.cpp
+        src/gui/orion/OrionTuningIndicatorBar.h
+        src/gui/orion/OrionTuningIndicatorModel.cpp
+        src/gui/orion/OrionTuningIndicatorModel.h
+        src/gui/orion/OrionTuningIndicatorUi.cpp
+        src/gui/orion/OrionTuningIndicatorUi.h
         src/gui/orion/OrionSkimmerUi.cpp
         src/gui/orion/OrionSkimmerUi.h
         src/gui/orion/OrionCwUi.cpp

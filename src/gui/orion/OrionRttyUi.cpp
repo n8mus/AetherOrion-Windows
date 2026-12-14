@@ -35,6 +35,7 @@
 #include "core/backends/orion/contest/CtyLookup.h"
 #include "core/backends/orion/log/OrionLogbook.h"
 #include "models/DecoderAudioModel.h"
+#include "gui/orion/OrionTuningIndicatorUi.h"
 #include "models/RadioModel.h"
 #include "models/SliceModel.h"
 #include "models/SpotModel.h"
@@ -158,6 +159,14 @@ void installOrionRttyDeck(QMainWindow* window, QMenu* menu, RadioModel* model,
         double loMhz = 0.0, hiMhz = 0.0;
         bool on = false;
         SliceModel* s = activeSlice ? activeSlice() : nullptr;
+        // The VFO flag's tuning indicator reads the same mark, shift and sideband.
+        if (shown && s && *engine) {
+            orionTuningIndicatorRtty(true, int(std::lround((*engine)->effectiveMarkHz())),
+                                     (*engine)->settings().shiftHz,
+                                     s->mode().toUpper().startsWith(QLatin1String("LSB")));
+        } else {
+            orionTuningIndicatorRtty(false, 0, 0, true);
+        }
         if (shown && s && *engine) {
             const auto& st = (*engine)->settings();
             const double dial = s->frequency();
