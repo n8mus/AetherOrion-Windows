@@ -1241,7 +1241,12 @@ bool ContestDeck::rttyContest() const {
 }
 
 bool ContestDeck::keyedContest() const {
-    return def_ && (def_->modeCategory == QLatin1String("CW") || rttyContest());
+    if (!def_) return false;
+    // Mixed-mode contests (ARRL 10 m...) follow the rig: CW keys through the
+    // keyer (Enter = ESM, Space is a text key), SSB is the phone deck.
+    if (def_->modeCategory == QLatin1String("MIXED"))
+        return rigMode_ != QLatin1String("SSB");
+    return def_->modeCategory == QLatin1String("CW") || rttyContest();
 }
 
 QString ContestDeck::modeNow() const {
@@ -1472,7 +1477,14 @@ char ContestDeck::classifySpot(const QString& call, qint64 hz) const {
     probe.mode = modeNow();
     CtyInfo ci;
     const bool ok = cty_ && cty_->info(normalizeForCty(c), ci);
-    // A new multiplier outranks the points verdict: in CQ WW a US
+    // Own country in a contest that pays it nothing (CQ WW: US to US): the
+    // spot is worthless to the operator, gray and skipped by the arrows,
+    // even though the country/zone key would count as a mult.
+    if (ok && ci.country == ctx_.myCountry && def_->points
+        && def_->points(probe, ci, ok, ctx_) <= 0)
+        return 'Z';
+    // A new multiplier outranks the points verdict for OTHER countries
+    // (zero-point own-country spots were settled above). In CQ WW a US
     // station is worth 0 points to us but its zone or country can still
     // be a mult we lack, and N1MM paints that one as a mult too. Judged
     // as 'Z' first, it drew gray and the SO2V walk stepped over it

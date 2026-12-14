@@ -154,10 +154,11 @@ int main(int argc, char** argv)
           "another DL in the worked zone is workable, no new mult");
     check(deck->classifySpot(QStringLiteral("JA1XYZ"), 14'025'000) == 'M',
           "a JA is a new zone and country");
-    // Own country scores zero in CQ WW, but a zone still counts: W1 is
-    // zone 5, N8EM zone 4, so the first W1 is a new mult, not a zero.
-    check(deck->classifySpot(QStringLiteral("W1AW"), 14'025'000) == 'M',
-          "own country, new zone: still a mult");
+    // Own country scores zero in CQ WW and the operator does not want those
+    // spots (console 2026-11-27): gray and skipped, even though W1's zone
+    // would be a new mult.
+    check(deck->classifySpot(QStringLiteral("W1AW"), 14'025'000) == 'Z',
+          "own country, zero points: zero-point, not a mult");
 
     std::printf("-- the reflexes\n");
     QTest::keyClicks(call, QStringLiteral("G3XYZ"));
@@ -203,6 +204,32 @@ int main(int argc, char** argv)
         QSignalSpy reads(deck, &ContestDeck::walkSpots);
         deck->appendRttyRead(QStringLiteral("CQ TEST DL1ABC DL1ABC\n"));
         check(true, "the print is accepted by the deck's RTTY READ box");
+    }
+
+    std::printf("-- a mixed-mode contest keys on CW and is phone on SSB\n");
+    const ContestDef* ten = contestDef(QStringLiteral("ARRL-10"));
+    check(ten && ten->modeCategory == QStringLiteral("MIXED"), "ARRL 10 Meter is MIXED");
+    if (ten) {
+        ContestRow r3;
+        r3.defId = ten->id;
+        r3.title = QStringLiteral("ARRL 10 - test");
+        r3.startUtc = QDateTime::currentDateTimeUtc();
+        const qint64 id3 = db.createContest(r3);
+        check(id3 >= 0 && deck->openContestId(id3), "the deck opens it");
+        auto* c3 = deck->findChild<QLineEdit*>(QStringLiteral("entryCall"));
+        deck->setRig(28'025'000, QStringLiteral("CW"));
+        c3->setFocus();
+        c3->clear();
+        QTest::keyClicks(c3, QStringLiteral("dl1abc"));
+        sent.clear();
+        QTest::keyClick(c3, Qt::Key_Return);
+        check(!sent.isEmpty(), "rig in CW: Enter keys through the keyer (ESM works)");
+        deck->setRig(28'385'000, QStringLiteral("SSB"));
+        c3->clear();
+        QTest::keyClicks(c3, QStringLiteral("dl1abc"));
+        sent.clear();
+        QTest::keyClick(c3, Qt::Key_Return);
+        check(sent.isEmpty(), "rig in SSB: Enter keys nothing (phone deck)");
     }
 
     std::printf("%s\n", g_failures ? "FAILED" : "all ok");
