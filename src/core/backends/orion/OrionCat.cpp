@@ -106,9 +106,26 @@ std::optional<Reply> decodeReceiverReply(const QByteArray& line)
         }
         return std::nullopt;
     case 'A': {
-        // AGC letter, or the programmable-AGC sub-fields AT/AH/AD, which are
-        // not decoded here. 'P' may carry trailing data.
+        // AGC letter, or the programmable-AGC values AT/AH/AD. 'P' may carry
+        // trailing data.
         const char a = rest[0];
+        if ((a == 'T' || a == 'H' || a == 'D') && rest.size() >= 2) {
+            bool ok = false;
+            const double value = rest.mid(1).trimmed().toDouble(&ok);
+            if (!ok) {
+                return std::nullopt;
+            }
+            if (a == 'T' && value > 0.0 && value <= 500.0) {
+                return AgcParamReply{*rx, AgcParamReply::Kind::Threshold, value};
+            }
+            if (a == 'H' && value >= 0.0 && value <= 20.0) {
+                return AgcParamReply{*rx, AgcParamReply::Kind::Hang, value};
+            }
+            if (a == 'D' && value >= 1.0 && value <= 2000.0) {
+                return AgcParamReply{*rx, AgcParamReply::Kind::Decay, value};
+            }
+            return std::nullopt;
+        }
         if (a == 'F' || a == 'M' || a == 'S' || a == 'P' || a == 'O') {
             return AgcReply{*rx, a};
         }
@@ -330,13 +347,36 @@ QByteArray queryPbt(Rx rx) { return receiverCommand('?', rx, "P"); }
 
 QByteArray setAgc(Rx rx, char letter)
 {
-    if (!std::strchr("FMSO", letter) || letter == '\0') {
+    if (!std::strchr("FMSOP", letter) || letter == '\0') {
         return {};
     }
     return receiverCommand('*', rx, "A", QByteArray(1, letter));
 }
 
 QByteArray queryAgc(Rx rx) { return receiverCommand('?', rx, "A"); }
+
+QByteArray setAgcThreshold(Rx rx, double microvolts)
+{
+    return receiverCommand('*', rx, "AT",
+                           QByteArray::number(std::clamp(microvolts, 0.1, 300.0), 'f', 2));
+}
+
+QByteArray queryAgcThreshold(Rx rx) { return receiverCommand('?', rx, "AT"); }
+
+QByteArray setAgcHang(Rx rx, double seconds)
+{
+    return receiverCommand('*', rx, "AH",
+                           QByteArray::number(std::clamp(seconds, 0.0, 10.0), 'f', 2));
+}
+
+QByteArray queryAgcHang(Rx rx) { return receiverCommand('?', rx, "AH"); }
+
+QByteArray setAgcDecay(Rx rx, int rate)
+{
+    return receiverCommand('*', rx, "AD", QByteArray::number(std::clamp(rate, 5, 500)));
+}
+
+QByteArray queryAgcDecay(Rx rx) { return receiverCommand('?', rx, "AD"); }
 
 QByteArray setRfGain(Rx rx, int percent)
 {
@@ -362,6 +402,21 @@ QByteArray queryPreamp(Rx rx) { return receiverCommand('?', rx, "E"); }
 QByteArray querySMeter() { return QByteArrayLiteral("?S"); }
 
 QByteArray queryVfoAssignment() { return QByteArrayLiteral("?KV"); }
+
+QByteArray queryAntennaRouting() { return QByteArrayLiteral("?KA"); }
+
+QByteArray setAntennaRouting(char ant1, char ant2, char rxAnt)
+{
+    const auto ok = [](char c) { return c == 'M' || c == 'S' || c == 'B' || c == 'N'; };
+    if (!ok(ant1) || !ok(ant2) || !ok(rxAnt)) {
+        return {};
+    }
+    QByteArray out("*KA");
+    out += ant1;
+    out += ant2;
+    out += rxAnt;
+    return out;
+}
 
 QByteArray setVfoAssignment(char mainRx, char subRx, char tx)
 {
@@ -585,6 +640,13 @@ std::optional<Reply> decodeReply(const QByteArray& line)
         if (line.size() >= 6 && line[2] == 'V' && isVfoLetter(line[3], false)
             && isVfoLetter(line[4], true) && isVfoLetter(line[5], true)) {
             return VfoAssignmentReply{line[3], line[4], line[5]};
+        }
+        // @KA<ant1><ant2><rx>
+        if (line.size() >= 6 && line[2] == 'A') {
+            const auto port = [](char c) { return c == 'M' || c == 'S' || c == 'B' || c == 'N'; };
+            if (port(line[3]) && port(line[4]) && port(line[5])) {
+                return AntennaRoutingReply{line[3], line[4], line[5]};
+            }
         }
         return std::nullopt;
     case 'T': {

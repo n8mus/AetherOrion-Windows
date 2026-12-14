@@ -84,6 +84,15 @@ inline constexpr double kS9Dbm = -73.0;
 [[nodiscard]] QByteArray queryPbt(Rx rx);
 [[nodiscard]] QByteArray setAgc(Rx rx, char letter);
 [[nodiscard]] QByteArray queryAgc(Rx rx);
+// Programmable AGC (active with letter 'P'): threshold in microvolts (the radio
+// quantises: 150 -> 151.29), hang in seconds (0 = off, up to 10) and decay rate
+// (dB/s, 5..500; smaller values are silently ignored by the radio).
+[[nodiscard]] QByteArray setAgcThreshold(Rx rx, double microvolts);
+[[nodiscard]] QByteArray queryAgcThreshold(Rx rx);
+[[nodiscard]] QByteArray setAgcHang(Rx rx, double seconds);
+[[nodiscard]] QByteArray queryAgcHang(Rx rx);
+[[nodiscard]] QByteArray setAgcDecay(Rx rx, int rate);
+[[nodiscard]] QByteArray queryAgcDecay(Rx rx);
 [[nodiscard]] QByteArray setRfGain(Rx rx, int percent);
 [[nodiscard]] QByteArray queryRfGain(Rx rx);
 [[nodiscard]] QByteArray setAttenuator(Rx rx, int step);
@@ -95,6 +104,11 @@ inline constexpr double kS9Dbm = -73.0;
 // *KV<main><sub><tx>: route the VFOs. main is A or B; sub and tx A, B or N.
 // Empty when a letter is out of range. Split is TX on B with main RX on A.
 [[nodiscard]] QByteArray setVfoAssignment(char mainRx, char subRx, char tx);
+[[nodiscard]] QByteArray queryAntennaRouting();
+// *KA<ant1><ant2><rx>: which receiver hears each antenna port (ANT1, ANT2 and
+// the RX-only jack): 'M' main, 'S' sub, 'B' both, 'N' neither. Empty when a
+// letter is out of range.
+[[nodiscard]] QByteArray setAntennaRouting(char ant1, char ant2, char rxAnt);
 // ---- transmit (step 6) ---------------------------------------------------
 // *TK keys, *TU unkeys. An unkey is never refused anywhere in this backend.
 [[nodiscard]] QByteArray setPtt(bool keyed);
@@ -172,6 +186,13 @@ struct ModeReply { Rx rx; Mode mode; };
 struct BandwidthReply { Rx rx; int hz; };
 struct PbtReply { Rx rx; int hz; };
 struct AgcReply { Rx rx; char letter; };
+// @R<M/S>AT<uV> / AH<sec> / AD<rate>: the programmable AGC's three values.
+struct AgcParamReply {
+    enum class Kind { Threshold, Hang, Decay };
+    Rx rx;
+    Kind kind;
+    double value;
+};
 struct RfGainReply { Rx rx; int percent; };
 struct AttenuatorReply { Rx rx; int step; };
 struct PreampReply { Rx rx; bool on; };
@@ -182,6 +203,8 @@ struct TxMeterReply { double forwardWatts; double reflectedWatts; double swr; };
 // @KV<main><sub><tx>: which VFO feeds each receiver and the transmitter.
 // Letters A/B, N = unassigned (main is never N).
 struct VfoAssignmentReply { char mainRx; char subRx; char tx; };
+// @KA<ant1><ant2><rx>: per port, the receivers that use it: M, S, B or N.
+struct AntennaRoutingReply { char ant1; char ant2; char rxAnt; };
 // @AL / @AU / @BL / @BU
 struct VfoLockReply { Rx rx; bool locked; };
 // @TP / @TM / @TI / @TO <0..100>, @TS <0..9>, @TF <900..3900> Hz
@@ -207,8 +230,8 @@ struct AfVolumeReply { std::optional<int> mainPercent; std::optional<int> subPer
 struct AudioRoutingReply { char left; char right; char speaker; };
 
 using Reply = std::variant<FrequencyReply, ModeReply, BandwidthReply, PbtReply,
-                           AgcReply, RfGainReply, AttenuatorReply, PreampReply,
-                           SMeterReply, TxMeterReply, VfoAssignmentReply, VfoLockReply,
+                           AgcReply, AgcParamReply, RfGainReply, AttenuatorReply, PreampReply,
+                           SMeterReply, TxMeterReply, VfoAssignmentReply, AntennaRoutingReply, VfoLockReply,
                            TxLevelReply, TunerReply, SidetoneReply, CwRigReply,
                            AfVolumeReply, AudioRoutingReply>;
 

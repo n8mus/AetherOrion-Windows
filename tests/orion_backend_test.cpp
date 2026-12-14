@@ -104,6 +104,10 @@ public:
     int sMain = 94;
     int sSub = 10;
     QByteArray kv = "ABA";
+    double agcThr = 79.06;   // programmable AGC, microvolts
+    double agcHang = 1.98;   // seconds
+    int agcDecay = 5;
+    QByteArray ka = "MSN";   // ANT1 main, ANT2 sub, RX-only jack none
     bool aLocked = false;
     bool bLocked = false;
     bool keyed = false;
@@ -210,8 +214,16 @@ private:
             reply(QByteArray("@RMA") + mainAgc);
         } else if (q == "RSA") {
             reply("@RSAS");
+        } else if (q == "RMAT") {
+            reply("@RMAT" + QByteArray::number(agcThr, 'f', 2));
+        } else if (q == "RMAH") {
+            reply("@RMAH" + QByteArray::number(agcHang, 'f', 2).rightJustified(5, '0'));
+        } else if (q == "RMAD") {
+            reply("@RMAD" + QByteArray::number(agcDecay));
         } else if (q == "KV") {
             reply("@KV" + kv);
+        } else if (q == "KA") {
+            reply("@KA" + ka);
         } else if (q == "AL") {
             reply(aLocked ? "@AL" : "@AU");
         } else if (q == "BL") {
@@ -244,10 +256,19 @@ private:
             mainBw = cmd.mid(4).toInt();
         } else if (cmd.startsWith("*RMP")) {
             mainPbt = cmd.mid(4).toInt();
+        } else if (cmd.startsWith("*RMAT")) {
+            agcThr = cmd.mid(5).toDouble();
+        } else if (cmd.startsWith("*RMAH")) {
+            agcHang = cmd.mid(5).toDouble();
+        } else if (cmd.startsWith("*RMAD")) {
+            const int v = cmd.mid(5).toInt();
+            if (v >= 5) agcDecay = v;
         } else if (cmd.startsWith("*RMA") && cmd.size() == 5) {
             mainAgc = cmd[4];
         } else if (cmd.startsWith("*KV") && cmd.size() == 6) {
             kv = cmd.mid(3);
+        } else if (cmd.startsWith("*KA") && cmd.size() == 6) {
+            ka = cmd.mid(3);
         } else if (cmd.startsWith("*UC") && cmd.size() == 6) {
             routing = cmd.mid(3);
         } else if (cmd.startsWith("*UM")) {
@@ -304,6 +325,9 @@ struct SliceView {
     std::optional<bool> txSlice;
     std::optional<QString> agc;
     std::optional<bool> locked;
+    std::optional<QString> rxAnt;
+    std::optional<QString> txAnt;
+    std::optional<QStringList> rxAntList;
 };
 
 int main(int argc, char** argv)
@@ -335,6 +359,9 @@ int main(int argc, char** argv)
                          if (d.txSlice) v.txSlice = d.txSlice;
                          if (d.agcMode) v.agc = d.agcMode;
                          if (d.locked) v.locked = d.locked;
+                         if (d.rxAntenna) v.rxAnt = d.rxAntenna;
+                         if (d.txAntenna) v.txAnt = d.txAntenna;
+                         if (d.rxAntennaList) v.rxAntList = d.rxAntennaList;
                      });
     QObject::connect(&backend, &IRadioBackend::meterUpdate,
                      [&](const QString& id, double value) { meters[id] = value; });
@@ -496,6 +523,78 @@ int main(int argc, char** argv)
         backend.invokeExtension(QStringLiteral("orion"), QStringLiteral("so2v.tx.set"), 0, vfo);
         check(waitFor([&] { return radio.sets.contains("*KVABA"); }, 1000), "and back onto A");
         check(waitFor([&] { return slices[0].txSlice == true; }, 2000), "the TX badge is on A");
+    }
+
+    std::printf("-- antennas per receiver (*KA)\n");
+    check(waitFor([&] { return slices[0].rxAnt == QStringLiteral("ANT1")
+                               && slices[1].rxAnt == QStringLiteral("ANT2"); }, 2000),
+          "?KA MSN: main on ANT1, sub on ANT2");
+    check(slices[0].rxAntList && *slices[0].rxAntList
+              == QStringList({"ANT1", "ANT2", "RX-ANT"}),
+          "the list is ANT1, ANT2 and the RX-only jack");
+    check(slices[1].txAnt == QStringLiteral("ANT2"), "the sub's TX antenna follows its port");
+    radio.sets.clear();
+    check(backend.requestSliceRxAntenna(0, QStringLiteral("ANT2")) == ReceiveDispatch::Dispatched,
+          "main asks for ANT2");
+    check(waitFor([&] { return radio.sets.contains("*KAN" "BN"); }, 1000),
+          "both receivers now share ANT2: *KANBN");
+    check(waitFor([&] { return slices[0].rxAnt == QStringLiteral("ANT2"); }, 2000),
+          "the slice shows ANT2");
+    radio.sets.clear();
+    backend.requestSliceRxAntenna(1, QStringLiteral("RX-ANT"));
+    check(waitFor([&] { return radio.sets.contains("*KANMS"); }, 1000),
+          "sub to the RX-only jack: main stays on ANT2");
+    check(waitFor([&] { return slices[1].rxAnt == QStringLiteral("RX-ANT"); }, 2000),
+          "the sub shows the RX-only jack");
+    check(slices[1].txAnt == QStringLiteral("ANT2"),
+          "the RX-only jack never becomes a transmit antenna");
+    check(backend.requestSliceRxAntenna(0, QStringLiteral("ANT9")) == ReceiveDispatch::Unsupported,
+          "an antenna the radio does not have is refused");
+
+    std::printf("-- the radio's AGC (letter, threshold, hang, decay)\n");
+    {
+        QVariantMap got;
+        const auto ask = [&](const QString& verb, const QVariantMap& f) {
+            got.clear();
+            const quint64 id = 0x0900000000000001ull;
+            auto conn = QObject::connect(&backend, &IRadioBackend::extensionResult,
+                                         [&](quint64 rid, const QVariant& v) {
+                                             if (rid == id) got = v.toMap();
+                                         });
+            backend.invokeExtension(QStringLiteral("orion"), verb, id, f);
+            QObject::disconnect(conn);
+        };
+        QVariantMap f;
+        f.insert(QStringLiteral("rx"), QStringLiteral("M"));
+        check(waitFor([&] { ask(QStringLiteral("agc.get"), f);
+                            return std::abs(got.value(QStringLiteral("threshold")).toDouble() - 79.06) < 0.01; },
+                      2000),
+              "the startup queries read the threshold");
+        check(std::abs(got.value(QStringLiteral("hang")).toDouble() - 1.98) < 0.01
+                  && got.value(QStringLiteral("decay")).toInt() == 5,
+              "and the hang and the decay");
+        radio.sets.clear();
+        f.insert(QStringLiteral("letter"), QStringLiteral("P"));
+        f.insert(QStringLiteral("threshold"), 42.5);
+        f.insert(QStringLiteral("hang"), 0.5);
+        f.insert(QStringLiteral("decay"), 120);
+        ask(QStringLiteral("agc.set"), f);
+        check(waitFor([&] { return radio.sets.contains("*RMAP") && radio.sets.contains("*RMAT42.50")
+                                   && radio.sets.contains("*RMAH0.50") && radio.sets.contains("*RMAD120"); },
+                      1000),
+              "agc.set sends the letter P, the threshold, the hang and the decay");
+        check(waitFor([&] { QVariantMap g; f.remove(QStringLiteral("letter")); f.remove(QStringLiteral("threshold"));
+                            f.remove(QStringLiteral("hang")); f.remove(QStringLiteral("decay"));
+                            ask(QStringLiteral("agc.get"), f);
+                            return got.value(QStringLiteral("letter")).toString() == QLatin1String("P")
+                                   && std::abs(got.value(QStringLiteral("threshold")).toDouble() - 42.5) < 0.01
+                                   && got.value(QStringLiteral("decay")).toInt() == 120; },
+                      2000),
+              "agc.get then reports what the radio read back");
+        f.insert(QStringLiteral("rx"), QStringLiteral("X"));
+        got.clear();
+        ask(QStringLiteral("agc.get"), f);
+        check(got.isEmpty(), "an unknown receiver gets no answer");
     }
 
     std::printf("-- a locked B is never parked or tuned\n");

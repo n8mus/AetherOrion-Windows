@@ -47,7 +47,34 @@ static void testCommands()
     check(setPbt(Rx::Sub, -200) == "*RSP-200", "*RSP negative");
     check(setPbt(Rx::Main, 9000) == "*RMP8000", "PBT clamps to 8000");
     check(setAgc(Rx::Main, 'F') == "*RMAF", "*RMAF");
-    check(setAgc(Rx::Main, 'P').isEmpty(), "programmable AGC is never set");
+    check(setAgc(Rx::Main, 'P') == "*RMAP", "*RMAP selects the programmable AGC");
+    check(setAgc(Rx::Main, 'X').isEmpty(), "an unknown AGC letter is refused");
+    check(setAgcThreshold(Rx::Main, 150.0) == "*RMAT150.00", "*RMAT150.00");
+    check(setAgcThreshold(Rx::Sub, 0.0) == "*RSAT0.10", "threshold floors at 0.1");
+    check(setAgcThreshold(Rx::Main, 900.0) == "*RMAT300.00", "threshold tops out at 300");
+    check(setAgcHang(Rx::Main, 1.98) == "*RMAH1.98", "*RMAH1.98");
+    check(setAgcHang(Rx::Main, 99.0) == "*RMAH10.00", "hang tops out at 10 s");
+    check(setAgcDecay(Rx::Sub, 40) == "*RSAD40", "*RSAD40");
+    check(setAgcDecay(Rx::Main, 1) == "*RMAD5", "decay floors at the radio's minimum 5");
+    check(queryAgcThreshold(Rx::Main) == "?RMAT" && queryAgcHang(Rx::Sub) == "?RSAH"
+              && queryAgcDecay(Rx::Main) == "?RMAD", "AGC value queries");
+    {
+        const auto t = decodeReply("@RMAT79.06");
+        const auto* p = t ? std::get_if<AgcParamReply>(&*t) : nullptr;
+        check(p && p->rx == Rx::Main && p->kind == AgcParamReply::Kind::Threshold
+                  && std::abs(p->value - 79.06) < 1e-9, "@RMAT79.06 decodes");
+        const auto h = decodeReply("@RSAH01.98");
+        const auto* hp = h ? std::get_if<AgcParamReply>(&*h) : nullptr;
+        check(hp && hp->rx == Rx::Sub && hp->kind == AgcParamReply::Kind::Hang
+                  && std::abs(hp->value - 1.98) < 1e-9, "@RSAH01.98 decodes");
+        const auto d = decodeReply("@RMAD5");
+        const auto* dp = d ? std::get_if<AgcParamReply>(&*d) : nullptr;
+        check(dp && dp->kind == AgcParamReply::Kind::Decay && dp->value == 5.0, "@RMAD5 decodes");
+        check(!decodeReply("@RMATx"), "a malformed threshold is dropped");
+        const auto a = decodeReply("@RMAP");
+        check(a && std::get_if<AgcReply>(&*a) && std::get<AgcReply>(*a).letter == 'P',
+              "@RMAP still reads as the P letter");
+    }
     check(setRfGain(Rx::Main, 150) == "*RMG100", "RF gain clamps");
     check(setAttenuator(Rx::Main, 2) == "*RMT2", "*RMT");
     check(setPreamp(Rx::Main, true) == "*RME1", "*RME1");
@@ -57,6 +84,10 @@ static void testCommands()
     check(setVfoAssignment('A', 'N', 'A') == "*KVANA", "sub unassigned");
     check(setVfoAssignment('N', 'B', 'A').isEmpty(), "main receiver is never unassigned");
     check(setVfoAssignment('A', 'B', 'X').isEmpty(), "bad letter refused");
+    check(queryAntennaRouting() == "?KA", "?KA");
+    check(setAntennaRouting('M', 'S', 'N') == "*KAMSN", "*KAMSN: main on ANT1, sub on ANT2");
+    check(setAntennaRouting('B', 'N', 'N') == "*KABNN", "both receivers on ANT1");
+    check(setAntennaRouting('M', 'S', 'X').isEmpty(), "bad antenna letter refused");
     check(queryVfoLock(Rx::Sub) == "?BL", "?BL");
 }
 
@@ -179,9 +210,10 @@ static void testReplies()
 
     const auto a = decodeReply("@RMAS");
     check(as<AgcReply>(a) && as<AgcReply>(a)->letter == 'S', "@RMAS");
-    check(!decodeReply("@RMAT1.50"), "AGC threshold is not an AGC letter");
-    check(!decodeReply("@RMAH0.20"), "AGC hang is not an AGC letter");
-    check(!decodeReply("@RMAD100"), "AGC decay is not an AGC letter");
+    check(!as<AgcReply>(decodeReply("@RMAT1.50")), "AGC threshold is not an AGC letter");
+    check(!as<AgcReply>(decodeReply("@RMAH0.20")), "AGC hang is not an AGC letter");
+    check(!as<AgcReply>(decodeReply("@RMAD100")), "AGC decay is not an AGC letter");
+    check(as<AgcParamReply>(decodeReply("@RMAD100")), "but each decodes as a programmable value");
 
     const auto s = decodeReply("@SRM94S10");
     check(as<SMeterReply>(s) && as<SMeterReply>(s)->mainRaw == 94
@@ -202,6 +234,11 @@ static void testReplies()
     check(as<VfoAssignmentReply>(kv) && as<VfoAssignmentReply>(kv)->tx == 'B',
           "@KVABB: split, TX on B");
     check(!decodeReply("@KVNAA"), "main receiver is never unassigned");
+    const auto ka = decodeReply("@KAMSB");
+    check(as<AntennaRoutingReply>(ka) && as<AntennaRoutingReply>(ka)->ant2 == 'S'
+              && as<AntennaRoutingReply>(ka)->rxAnt == 'B',
+          "@KAMSB: ANT1 main, ANT2 sub, RX jack both");
+    check(!decodeReply("@KAMSX"), "a bad port letter is not a reply");
 
     const auto bl = decodeReply("@BL");
     check(as<VfoLockReply>(bl) && as<VfoLockReply>(bl)->rx == Rx::Sub

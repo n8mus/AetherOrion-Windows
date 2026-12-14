@@ -6,6 +6,7 @@
 
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QLabel>
@@ -43,7 +44,7 @@ bool orionConnected(RadioModel* model)
 // Ask the backend `verb` and hand the reply map to `fill` (on the GUI
 // thread). The reply may come synchronously, so the handler is armed first.
 void askOrion(RadioModel* model, QObject* context, const QString& verb,
-              std::function<void(const QVariantMap&)> fill)
+              std::function<void(const QVariantMap&)> fill, const QVariantMap& fields = {})
 {
     IRadioBackend* backend = model->backend();
     const quint64 requestId = nextRequestId();
@@ -58,7 +59,7 @@ void askOrion(RadioModel* model, QObject* context, const QString& verb,
                      [guard, requestId](quint64 id, const QString&) {
         if (id == requestId) guard->deleteLater();
     });
-    model->invokeBackendExtension(QStringLiteral("orion"), verb, requestId);
+    model->invokeBackendExtension(QStringLiteral("orion"), verb, requestId, fields);
 }
 
 QComboBox* routingCombo()
@@ -104,6 +105,109 @@ QWidget* buildOrionSetupPage(RadioModel* model)
     }
     audioLay->addLayout(audioForm);
     vbox->addWidget(audioBox);
+
+    // ---- the radio's AGC -------------------------------------------------------
+    auto* agcBox = new QGroupBox(QObject::tr("AGC (the radio's own)"));
+    auto* agcLay = new QVBoxLayout(agcBox);
+    auto* agcIntro = new QLabel(QObject::tr(
+        "The receiver's AGC. Programmable is the radio's own adjustable AGC: the "
+        "threshold, hang time and decay rate below act only while it is selected. "
+        "Each receiver keeps its own settings in the radio."));
+    agcIntro->setWordWrap(true);
+    agcLay->addWidget(agcIntro);
+    auto* agcForm = new QFormLayout;
+    auto* agcRx = new QComboBox;
+    agcRx->setObjectName(QStringLiteral("orionAgcReceiver"));
+    agcRx->addItem(QObject::tr("VFO A (main)"), QStringLiteral("M"));
+    agcRx->addItem(QObject::tr("VFO B (sub)"), QStringLiteral("S"));
+    auto* agcMode = new QComboBox;
+    agcMode->setObjectName(QStringLiteral("orionAgcMode"));
+    agcMode->addItem(QObject::tr("Fast"), QStringLiteral("F"));
+    agcMode->addItem(QObject::tr("Medium"), QStringLiteral("M"));
+    agcMode->addItem(QObject::tr("Slow"), QStringLiteral("S"));
+    agcMode->addItem(QObject::tr("Programmable"), QStringLiteral("P"));
+    agcMode->addItem(QObject::tr("Off"), QStringLiteral("O"));
+    auto* agcThr = new QDoubleSpinBox;
+    agcThr->setObjectName(QStringLiteral("orionAgcThreshold"));
+    agcThr->setRange(0.1, 300.0);
+    agcThr->setDecimals(1);
+    agcThr->setSuffix(QObject::tr(" µV"));
+    agcThr->setToolTip(QObject::tr("Signal level where the AGC starts to act. The radio rounds it."));
+    auto* agcHang = new QDoubleSpinBox;
+    agcHang->setObjectName(QStringLiteral("orionAgcHang"));
+    agcHang->setRange(0.0, 10.0);
+    agcHang->setDecimals(2);
+    agcHang->setSingleStep(0.1);
+    agcHang->setSuffix(QObject::tr(" s"));
+    agcHang->setSpecialValueText(QObject::tr("off"));
+    agcHang->setToolTip(QObject::tr("How long the gain holds after a signal drops. 0 turns hang off."));
+    auto* agcDecay = new QSpinBox;
+    agcDecay->setObjectName(QStringLiteral("orionAgcDecay"));
+    agcDecay->setRange(5, 500);
+    agcDecay->setSuffix(QObject::tr(" dB/s"));
+    agcDecay->setToolTip(QObject::tr("How fast the gain recovers once the hang ends. The radio ignores values under 5."));
+    agcForm->addRow(QObject::tr("Receiver:"), agcRx);
+    agcForm->addRow(QObject::tr("Mode:"), agcMode);
+    agcForm->addRow(QObject::tr("Threshold:"), agcThr);
+    agcForm->addRow(QObject::tr("Hang:"), agcHang);
+    agcForm->addRow(QObject::tr("Decay:"), agcDecay);
+    agcLay->addLayout(agcForm);
+    vbox->addWidget(agcBox);
+
+    const auto agcFill = [=](const QVariantMap& m) {
+        const QSignalBlocker b1(agcMode), b2(agcThr), b3(agcHang), b4(agcDecay);
+        const int idx = agcMode->findData(m.value(QStringLiteral("letter")).toString());
+        if (idx >= 0) agcMode->setCurrentIndex(idx);
+        const double thr = m.value(QStringLiteral("threshold")).toDouble();
+        const double hang = m.value(QStringLiteral("hang")).toDouble();
+        const double decay = m.value(QStringLiteral("decay")).toDouble();
+        if (thr > 0.0) agcThr->setValue(thr);
+        if (hang >= 0.0) agcHang->setValue(hang);
+        if (decay >= 5.0) agcDecay->setValue(static_cast<int>(decay));
+        const bool prog = agcMode->currentData().toString() == QLatin1String("P");
+        agcThr->setEnabled(prog);
+        agcHang->setEnabled(prog);
+        agcDecay->setEnabled(prog);
+    };
+    const auto agcRefresh = [=] {
+        if (!orionConnected(model)) return;
+        QVariantMap f;
+        f.insert(QStringLiteral("rx"), agcRx->currentData().toString());
+        askOrion(model, page, QStringLiteral("agc.get"), agcFill, f);
+    };
+    // One edit, sent after a short pause so a dragged spin box is one command.
+    const auto agcSend = [=](const QString& key, std::function<QVariant()> value) {
+        auto* t = new QTimer(page);
+        t->setSingleShot(true);
+        t->setInterval(300);
+        QObject::connect(t, &QTimer::timeout, page, [=] {
+            if (orionConnected(model)) {
+                QVariantMap f;
+                f.insert(QStringLiteral("rx"), agcRx->currentData().toString());
+                f.insert(key, value());
+                model->invokeBackendExtension(QStringLiteral("orion"),
+                                              QStringLiteral("agc.set"), 0, f);
+                // The radio's answer lands a moment later; show what it kept.
+                QTimer::singleShot(600, page, [=] { agcRefresh(); });
+            }
+            t->deleteLater();
+        });
+        t->start();
+    };
+    QObject::connect(agcRx, &QComboBox::currentIndexChanged, page, [=](int) { agcRefresh(); });
+    QObject::connect(agcMode, &QComboBox::currentIndexChanged, page, [=](int) {
+        const bool prog = agcMode->currentData().toString() == QLatin1String("P");
+        agcThr->setEnabled(prog);
+        agcHang->setEnabled(prog);
+        agcDecay->setEnabled(prog);
+        agcSend(QStringLiteral("letter"), [=] { return agcMode->currentData(); });
+    });
+    QObject::connect(agcThr, &QDoubleSpinBox::editingFinished, page,
+                     [=] { agcSend(QStringLiteral("threshold"), [=] { return agcThr->value(); }); });
+    QObject::connect(agcHang, &QDoubleSpinBox::editingFinished, page,
+                     [=] { agcSend(QStringLiteral("hang"), [=] { return agcHang->value(); }); });
+    QObject::connect(agcDecay, &QSpinBox::editingFinished, page,
+                     [=] { agcSend(QStringLiteral("decay"), [=] { return agcDecay->value(); }); });
 
     // ---- The RSP2's own gain ---------------------------------------------------
     // The gain the PANADAPTER sees. The pan's RFG control drives the
@@ -267,6 +371,7 @@ QWidget* buildOrionSetupPage(RadioModel* model)
         const bool on = orionConnected(model);
         notConnected->setVisible(!on);
         audioBox->setEnabled(on);
+        agcBox->setEnabled(on);
         skimBox->setEnabled(on);
         gainBox->setEnabled(on);
         if (!on || !pagePtr) {
@@ -283,6 +388,7 @@ QWidget* buildOrionSetupPage(RadioModel* model)
         });
         askOrion(model, page, QStringLiteral("skimmer.get"), fillSkimmer);
         askOrion(model, page, QStringLiteral("sdr.gain.get"), fillGain);
+        agcRefresh();
     };
 
     for (std::size_t i = 0; i < keys.size(); ++i) {

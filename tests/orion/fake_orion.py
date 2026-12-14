@@ -38,10 +38,14 @@ class Orion:
         self.bw = {"M": 2400, "S": 2400}
         self.pbt = {"M": 0, "S": 0}
         self.agc = {"M": "M", "S": "S"}
+        self.agc_thr = {"M": 79.06, "S": 79.06}   # microvolts
+        self.agc_hang = {"M": 1.98, "S": 1.98}    # seconds
+        self.agc_decay = {"M": 5, "S": 5}
         self.rf_gain = 80
         self.atten = 0
         self.preamp = 1
         self.kv = "ABA"
+        self.ka = "MSN"   # ANT1: main, ANT2: sub, RX-only jack: none
         self.s_main = 94
 
     def answer(self, q: str) -> str | None:
@@ -52,8 +56,18 @@ class Orion:
             return f"@SRM{max(0, self.s_main + jitter)}S{random.randint(5, 20)}"
         if q == "KV":
             return f"@KV{self.kv}"
+        if q == "KA":
+            return f"@KA{self.ka}"
         if q in ("AL", "BL"):
             return f"@{q[0]}U"
+        if len(q) == 4 and q[0] == "R" and q[1] in "MS" and q[2] == "A":
+            rx = q[1]
+            if q[3] == "T":
+                return f"@R{rx}AT{self.agc_thr[rx]:.2f}"
+            if q[3] == "H":
+                return f"@R{rx}AH{self.agc_hang[rx]:05.2f}"
+            if q[3] == "D":
+                return f"@R{rx}AD{self.agc_decay[rx]}"
         if len(q) == 3 and q[0] == "R" and q[1] in "MS":
             rx, field = q[1], q[2]
             if field == "M":
@@ -81,13 +95,21 @@ class Orion:
                     self.freq[body[0]] = hz
             elif body[0] == "R" and body[1] in "MS":
                 rx, field, value = body[1], body[2], body[3:]
-                if field == "M":
+                if field == "A" and value[:1] in ("T", "H", "D"):
+                    num = float(value[1:])
+                    if value[0] == "T":
+                        self.agc_thr[rx] = round(num, 2)
+                    elif value[0] == "H":
+                        self.agc_hang[rx] = num
+                    elif num >= 5:   # smaller decay values are ignored
+                        self.agc_decay[rx] = int(num)
+                elif field == "M":
                     self.mode[rx] = int(value)
                 elif field == "F":
                     self.bw[rx] = int(value)
                 elif field == "P":
                     self.pbt[rx] = int(value)
-                elif field == "A" and value in ("F", "M", "S", "O"):
+                elif field == "A" and value in ("F", "M", "S", "P", "O"):
                     self.agc[rx] = value
                 elif field == "G":
                     self.rf_gain = int(value)
@@ -97,6 +119,8 @@ class Orion:
                     self.preamp = int(value)
             elif body.startswith("KV") and len(body) == 5:
                 self.kv = body[2:]
+            elif body.startswith("KA") and len(body) == 5:
+                self.ka = body[2:]
         except (ValueError, IndexError):
             print(f"  (malformed set ignored: {cmd!r})")
 

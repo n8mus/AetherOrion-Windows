@@ -147,6 +147,8 @@ public:
     void setTxVfo(char tx, bool park);
     ReceiveDispatch requestSliceControl(int sliceId, const SliceControlRequest& request) override;
     ReceiveDispatch requestSliceAudio(int sliceId, const SliceAudioRequest& request) override;
+    // The antenna per receiver (*KA): ANT1, ANT2 or the RX-only jack.
+    ReceiveDispatch requestSliceRxAntenna(int sliceId, const QString& antenna) override;
     void setSliceAudioMute(int sliceId, bool mute) override;
     void setSliceAudioGain(int sliceId, int gainPercent) override;
     void setSliceAudioPan(int sliceId, int panPercent) override;
@@ -288,6 +290,14 @@ private:
     std::array<Receiver, 2> m_rx;
     std::optional<char> m_txVfo;
     std::optional<char> m_pendingTxVfo;
+    // *KA: per port (ANT1, ANT2, RX-ANT) the receivers that use it, M/S/B/N.
+    // Unknown until the radio answers; an Omni VII never does, so it never
+    // offers the list.
+    std::array<char, 3> m_antRouting{'N', 'N', 'N'};
+    bool m_antKnown = false;
+    std::optional<std::array<char, 3>> m_pendingAntRouting;
+    QElapsedTimer m_sinceAntEdit;
+    void publishAntennas();
     QElapsedTimer m_sinceRoutingEdit;
     char m_kvMain = 'A';
     char m_kvSub = 'B';
@@ -408,6 +418,16 @@ private:
     std::array<std::optional<bool>, 2> m_inCapture;
     int m_cwPitchHz = 600;
     std::array<int, 2> m_wdspAgcMode{3, 3};
+    // Each receiver's AGC as the radio reports it: the letter (F/M/S/P/O) and
+    // the programmable AGC's threshold (uV), hang (s) and decay (dB/s); a
+    // negative value is not known yet. Read by the Radio Setup page.
+    struct AgcState {
+        char letter = 'M';
+        double thresholdUv = -1.0;
+        double hangSec = -1.0;
+        double decay = -1.0;
+    };
+    std::array<AgcState, 2> m_agc{};
     QByteArray m_mixBuffer;
     QString m_sdrStatus;
     qint64 m_sdrSamplesAtTick = 0;

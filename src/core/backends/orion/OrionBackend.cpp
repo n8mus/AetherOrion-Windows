@@ -414,6 +414,9 @@ void OrionBackend::openLink()
     m_viewKnown = false;
     m_txVfo.reset();
     m_pendingTxVfo.reset();
+    m_antRouting = {'N', 'N', 'N'};
+    m_antKnown = false;
+    m_pendingAntRouting.reset();
     m_txPath = TxPath::RadioMic;
     m_keyIntent = false;
     m_dataOver = false;
@@ -612,7 +615,15 @@ void OrionBackend::onLine(const QByteArray& line)
             applyBandwidth(r.rx, r.hz);
         } else if constexpr (std::is_same_v<T, PbtReply>) {
             applyPbt(r.rx, r.hz);
+        } else if constexpr (std::is_same_v<T, AgcParamReply>) {
+            AgcState& st = m_agc[r.rx == Rx::Main ? 0 : 1];
+            switch (r.kind) {
+            case AgcParamReply::Kind::Threshold: st.thresholdUv = r.value; break;
+            case AgcParamReply::Kind::Hang:      st.hangSec = r.value; break;
+            case AgcParamReply::Kind::Decay:     st.decay = r.value; break;
+            }
         } else if constexpr (std::is_same_v<T, AgcReply>) {
+            m_agc[r.rx == Rx::Main ? 0 : 1].letter = r.letter;
             if (const auto neutral = neutralFromAgcLetter(r.letter)) {
                 SliceDelta d;
                 d.agcMode = *neutral;
@@ -763,6 +774,19 @@ void OrionBackend::onLine(const QByteArray& line)
             }
             m_pendingTxVfo.reset();
             publishTxVfo(r.tx);
+        } else if constexpr (std::is_same_v<T, AntennaRoutingReply>) {
+            const std::array<char, 3> reported{r.ant1, r.ant2, r.rxAnt};
+            // A change we asked for is held until the radio agrees, so a
+            // reply already in flight cannot flip the buttons back.
+            if (m_pendingAntRouting && m_sinceAntEdit.isValid()
+                && m_sinceAntEdit.elapsed() < kFrequencyEchoGuardMs
+                && reported != *m_pendingAntRouting) {
+                return;
+            }
+            m_pendingAntRouting.reset();
+            m_antRouting = reported;
+            m_antKnown = true;
+            publishAntennas();
         } else if constexpr (std::is_same_v<T, VfoLockReply>) {
             auto& known = m_vfoLocked[r.rx == Rx::Main ? 0 : 1];
             if (known != r.locked) {
@@ -890,8 +914,12 @@ void OrionBackend::startupQueries()
         send(queryBandwidth(rx));
         send(queryPbt(rx));
         send(queryAgc(rx));
+        send(queryAgcThreshold(rx));
+        send(queryAgcHang(rx));
+        send(queryAgcDecay(rx));
     }
     send(queryVfoAssignment());
+    send(queryAntennaRouting());
     send(queryVfoLock(Rx::Main));
     send(queryVfoLock(Rx::Sub));
     send(queryTxPower());
@@ -1751,6 +1779,97 @@ void OrionBackend::setSliceFrequency(int sliceId, double hz)
     if (!m_writeTimer.isActive()) {
         m_writeTimer.start();
     }
+}
+
+namespace {
+constexpr std::array<const char*, 3> kAntennaPorts{"ANT1", "ANT2", "RX-ANT"};
+
+// The port a receiver hears: the first whose letter names it.
+int portForReceiver(const std::array<char, 3>& routing, Rx rx)
+{
+    const char mine = rx == Rx::Main ? 'M' : 'S';
+    for (int i = 0; i < 3; ++i) {
+        if (routing[static_cast<std::size_t>(i)] == mine || routing[static_cast<std::size_t>(i)] == 'B') {
+            return i;
+        }
+    }
+    return -1;
+}
+}  // namespace
+
+void OrionBackend::publishAntennas()
+{
+    if (!m_antKnown) {
+        return;
+    }
+    QStringList ports;
+    for (const char* name : kAntennaPorts) {
+        ports << QString::fromLatin1(name);
+    }
+    for (Rx rx : {Rx::Main, Rx::Sub}) {
+        SliceDelta d;
+        d.rxAntennaList = ports;
+        // The TX antenna is shown, not chosen: the radio's transmit antenna
+        // is not set separately in this protocol (only the receive routing
+        // is), so the list holds the one the receiver is on. The RX-only
+        // jack cannot transmit; it leaves the TX antenna as it was.
+        const int port = portForReceiver(m_antRouting, rx);
+        if (port >= 0) {
+            d.rxAntenna = QString::fromLatin1(kAntennaPorts[static_cast<std::size_t>(port)]);
+            if (port < 2) {
+                d.txAntenna = d.rxAntenna;
+                d.txAntennaList = QStringList{*d.txAntenna};
+            }
+        }
+        emit sliceChanged(sliceForRx(rx), d);
+    }
+}
+
+ReceiveDispatch OrionBackend::requestSliceRxAntenna(int sliceId, const QString& antenna)
+{
+    const std::optional<Rx> rx = rxForSlice(sliceId);
+    int target = -1;
+    for (int i = 0; i < 3; ++i) {
+        if (antenna.compare(QLatin1String(kAntennaPorts[static_cast<std::size_t>(i)]),
+                            Qt::CaseInsensitive) == 0) {
+            target = i;
+        }
+    }
+    // Only a radio that has answered ?KA has this routing (an Omni VII has
+    // none), and only a connected one can be told.
+    if (!rx || target < 0 || !m_connected || !m_antKnown) {
+        return ReceiveDispatch::Unsupported;
+    }
+    const char mine = *rx == Rx::Main ? 'M' : 'S';
+    const char other = *rx == Rx::Main ? 'S' : 'M';
+    std::array<char, 3> next = m_antRouting;
+    // The receiver leaves every port it was on, then joins the chosen one.
+    for (char& port : next) {
+        if (port == mine) {
+            port = 'N';
+        } else if (port == 'B') {
+            port = other;
+        }
+    }
+    char& dest = next[static_cast<std::size_t>(target)];
+    dest = dest == 'N' ? mine : (dest == other ? 'B' : dest);
+    const QByteArray command = setAntennaRouting(next[0], next[1], next[2]);
+    if (command.isEmpty()) {
+        return ReceiveDispatch::Unsupported;
+    }
+    send(command);
+    m_antRouting = next;
+    m_pendingAntRouting = next;
+    m_sinceAntEdit.start();
+    publishAntennas();
+    // Read the routing back once the radio has applied it.
+    const quint64 generation = m_generation;
+    QTimer::singleShot(kRoutingReadbackMs, this, [this, generation] {
+        if (generation == m_generation && m_connected) {
+            send(queryAntennaRouting());
+        }
+    });
+    return ReceiveDispatch::Dispatched;
 }
 
 ReceiveDispatch OrionBackend::requestSliceControl(int sliceId, const SliceControlRequest& request)
@@ -2916,6 +3035,60 @@ void OrionBackend::invokeExtension(const QString& ns, const QString& verb,
         setTxVfo(vfo.at(0).toLatin1(), /*park=*/false);
         if (requestId != 0) {
             emit extensionResult(requestId, true);
+        }
+        return;
+    }
+    // The radio's AGC for one receiver, for the Radio Setup page: the full
+    // letter set including the programmable 'P', and the programmable AGC's
+    // threshold / hang / decay. {"rx": "M"|"S"}; agc.set also takes any of
+    // letter, threshold (uV), hang (s), decay (dB/s), and asks the radio back.
+    if (ns == QLatin1String("orion")
+        && (verb == QLatin1String("agc.get") || verb == QLatin1String("agc.set"))) {
+        const QVariantMap m = arg.toMap();
+        const QString rxName = m.value(QStringLiteral("rx"), QStringLiteral("M")).toString().toUpper();
+        if (rxName != QLatin1String("M") && rxName != QLatin1String("S")) {
+            if (requestId != 0) {
+                emit extensionError(requestId, tr("%1 needs rx M or S").arg(verb));
+            }
+            return;
+        }
+        const Rx rx = rxName == QLatin1String("M") ? Rx::Main : Rx::Sub;
+        if (verb == QLatin1String("agc.set")) {
+            if (!m_connected) {
+                if (requestId != 0) {
+                    emit extensionError(requestId, tr("The Orion is not connected."));
+                }
+                return;
+            }
+            const auto want = [&](const char* key) { return m.contains(QLatin1String(key)); };
+            if (want("letter")) {
+                const QString l = m.value(QStringLiteral("letter")).toString();
+                if (l.size() == 1) {
+                    send(setAgc(rx, l.at(0).toLatin1()));
+                    send(queryAgc(rx));
+                }
+            }
+            if (want("threshold")) {
+                send(setAgcThreshold(rx, m.value(QStringLiteral("threshold")).toDouble()));
+                send(queryAgcThreshold(rx));
+            }
+            if (want("hang")) {
+                send(setAgcHang(rx, m.value(QStringLiteral("hang")).toDouble()));
+                send(queryAgcHang(rx));
+            }
+            if (want("decay")) {
+                send(setAgcDecay(rx, m.value(QStringLiteral("decay")).toInt()));
+                send(queryAgcDecay(rx));
+            }
+        }
+        const AgcState& st = m_agc[rx == Rx::Main ? 0 : 1];
+        QVariantMap out;
+        out.insert(QStringLiteral("letter"), QString(QLatin1Char(st.letter)));
+        out.insert(QStringLiteral("threshold"), st.thresholdUv);
+        out.insert(QStringLiteral("hang"), st.hangSec);
+        out.insert(QStringLiteral("decay"), st.decay);
+        if (requestId != 0) {
+            emit extensionResult(requestId, out);
         }
         return;
     }
