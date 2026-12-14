@@ -205,8 +205,8 @@ RadioCapabilities OrionBackend::capabilities() const
            "the waterfall only — FFT AVG shapes the trace."),
         QString()};
 
-    // Two fixed receivers; slices are neither created nor removed.
-    c.canCreateSlices = false;
+    // Two fixed receivers; the sub's flag can be closed and brought back.
+    c.canCreateSlices = true;   // only the sub, after its flag was closed
     c.maxSlices = 2;
     c.maxPanadapters = 1;
     c.tuningMinHz = static_cast<double>(kMinHz);
@@ -416,6 +416,7 @@ void OrionBackend::openLink()
     m_pendingTxVfo.reset();
     m_antRouting = {'N', 'N', 'N'};
     m_antKnown = false;
+    m_subHidden = false;
     m_pendingAntRouting.reset();
     m_txPath = TxPath::RadioMic;
     m_keyIntent = false;
@@ -627,7 +628,7 @@ void OrionBackend::onLine(const QByteArray& line)
             if (const auto neutral = neutralFromAgcLetter(r.letter)) {
                 SliceDelta d;
                 d.agcMode = *neutral;
-                emit sliceChanged(sliceForRx(r.rx), d);
+                emitSlice(sliceForRx(r.rx), d);
                 // The host demodulator follows the radio's AGC speed.
                 const int wdsp = r.letter == 'O' ? 0 : r.letter == 'S' ? 2
                                  : r.letter == 'F' ? 4 : 3;
@@ -786,6 +787,7 @@ void OrionBackend::onLine(const QByteArray& line)
             m_pendingAntRouting.reset();
             m_antRouting = reported;
             m_antKnown = true;
+            qCInfo(lcOrion) << "Orion: antenna routing" << r.ant1 << r.ant2 << r.rxAnt;
             publishAntennas();
         } else if constexpr (std::is_same_v<T, VfoLockReply>) {
             auto& known = m_vfoLocked[r.rx == Rx::Main ? 0 : 1];
@@ -793,7 +795,7 @@ void OrionBackend::onLine(const QByteArray& line)
                 known = r.locked;
                 SliceDelta d;
                 d.locked = r.locked;
-                emit sliceChanged(sliceForRx(r.rx), d);
+                emitSlice(sliceForRx(r.rx), d);
             }
         }
     }, *reply);
@@ -843,7 +845,7 @@ void OrionBackend::publishInitialState()
         s.active = slice == m_activeSlice;
         s.modeList = neutralModeList();
         s.txSlice = slice == 0;
-        emit sliceChanged(slice, s);
+        emitSlice(slice, s);
     }
 
     publishMeterDefs();
@@ -864,9 +866,11 @@ void OrionBackend::publishInitialState()
         if (const auto hz = receiver(rx).hz) {
             SliceDelta d;
             d.frequency = static_cast<double>(*hz) / 1e6;
-            emit sliceChanged(sliceForRx(rx), d);
+            emitSlice(sliceForRx(rx), d);
         }
     }
+    // The antenna answer may have come before the slices existed.
+    publishAntennas();
 }
 
 void OrionBackend::publishMeterDefs()
@@ -1078,7 +1082,7 @@ void OrionBackend::applyFrequency(Rx rx, qint64 hz)
     }
     SliceDelta d;
     d.frequency = static_cast<double>(hz) / 1e6;
-    emit sliceChanged(sliceForRx(rx), d);
+    emitSlice(sliceForRx(rx), d);
     if (rx == Rx::Main) {
         publishPan();
     }
@@ -1105,7 +1109,7 @@ void OrionBackend::applyMode(Rx rx, Mode mode)
     r.mode = mode;
     SliceDelta d;
     d.mode = neutralMode(mode);
-    emit sliceChanged(sliceForRx(rx), d);
+    emitSlice(sliceForRx(rx), d);
     publishPassband(rx);
     if (rx == Rx::Main) {
         emit capabilitiesChanged();   // the filter ceiling follows the mode
@@ -1154,7 +1158,7 @@ void OrionBackend::publishPassband(Rx rx)
     SliceDelta d;
     d.filterLow = p.lowHz;
     d.filterHigh = p.highHz;
-    emit sliceChanged(sliceForRx(rx), d);
+    emitSlice(sliceForRx(rx), d);
     pushRxTuning();   // the mode and the passband travel together
 }
 
@@ -1372,7 +1376,7 @@ void OrionBackend::pushRxTuning()
             known = heard;
             SliceDelta d;
             d.inCapture = heard;
-            emit sliceChanged(slice, d);
+            emitSlice(slice, d);
         }
     }
 #endif
@@ -1539,7 +1543,7 @@ void OrionBackend::publishSliceAudio(Rx rx)
         }
         d.audioMute = m_radioMuted[i];
     }
-    emit sliceChanged(sliceForRx(rx), d);
+    emitSlice(sliceForRx(rx), d);
 }
 
 void OrionBackend::setSliceAudioPan(int sliceId, int panPercent)
@@ -1769,7 +1773,7 @@ void OrionBackend::setSliceFrequency(int sliceId, double hz)
         if (const auto hz = receiver(*rx).hz) {
             SliceDelta d;
             d.frequency = static_cast<double>(*hz) / 1e6;
-            emit sliceChanged(sliceId, d);
+            emitSlice(sliceId, d);
         }
         return;
     }
@@ -1797,6 +1801,79 @@ int portForReceiver(const std::array<char, 3>& routing, Rx rx)
 }
 }  // namespace
 
+void OrionBackend::emitSlice(int sliceId, const SliceDelta& delta)
+{
+    // The sub's flag was closed: nothing about it reaches the model until it
+    // is added back, or the next delta would build the slice again.
+    if (sliceId == 1 && m_subHidden) {
+        return;
+    }
+    emit sliceChanged(sliceId, delta);
+}
+
+bool OrionBackend::createSlice(const QString& requestedPan, double frequencyHz)
+{
+    Q_UNUSED(requestedPan);
+    Q_UNUSED(frequencyHz);
+    // The radio has two fixed receivers; the only slice that can come back is
+    // the sub's, after its flag was closed.
+    if (!m_connected || !m_subHidden) {
+        return false;
+    }
+    m_subHidden = false;
+    SliceDelta s;
+    s.panId = panId();
+    s.inUse = true;
+    s.active = false;
+    s.modeList = neutralModeList();
+    s.txSlice = m_txVfo.value_or('A') == 'B';
+    emit sliceChanged(1, s);
+    // What the radio last said about the sub, which nothing will repeat.
+    const Receiver& b = m_rx[1];
+    SliceDelta d;
+    if (b.hz) {
+        d.frequency = static_cast<double>(*b.hz) / 1e6;
+    }
+    const std::optional<Mode> mode = b.mode ? b.mode : m_rx[0].mode;
+    if (mode) {
+        d.mode = neutralMode(*mode);
+    }
+    emit sliceChanged(1, d);
+    publishPassband(Rx::Sub);
+    publishAntennas();
+    publishSliceAudio(Rx::Sub);
+    if (const auto neutral = neutralFromAgcLetter(m_agc[1].letter)) {
+        SliceDelta a;
+        a.agcMode = *neutral;
+        emit sliceChanged(1, a);
+    }
+    for (Rx rx : {Rx::Sub}) {
+        send(queryFrequency(rx));
+        send(queryMode(rx));
+        send(queryBandwidth(rx));
+        send(queryPbt(rx));
+    }
+    return true;
+}
+
+bool OrionBackend::removeSlice(int sliceId)
+{
+    // Only the sub's flag can be closed, and never while the transmitter or the
+    // selection is on it: move those to A first, routing only.
+    if (!m_connected || sliceId != 1 || m_subHidden) {
+        return false;
+    }
+    if (m_txVfo.value_or('A') == 'B') {
+        setTxVfo('A', /*park=*/false);
+    }
+    if (m_activeSlice == 1) {
+        setActiveSlice(0);
+    }
+    m_subHidden = true;
+    emit sliceRemoved(1);
+    return true;
+}
+
 void OrionBackend::publishAntennas()
 {
     if (!m_antKnown) {
@@ -1821,7 +1898,7 @@ void OrionBackend::publishAntennas()
                 d.txAntennaList = QStringList{*d.txAntenna};
             }
         }
-        emit sliceChanged(sliceForRx(rx), d);
+        emitSlice(sliceForRx(rx), d);
     }
 }
 
@@ -1956,10 +2033,10 @@ void OrionBackend::publishTxVfo(char tx)
     m_txVfo = tx;
     SliceDelta a;
     a.txSlice = tx == 'A';
-    emit sliceChanged(0, a);
+    emitSlice(0, a);
     SliceDelta b;
     b.txSlice = tx == 'B';
-    emit sliceChanged(1, b);
+    emitSlice(1, b);
 }
 
 void OrionBackend::setSliceMode(int sliceId, const QString& neutral)
@@ -1975,7 +2052,7 @@ void OrionBackend::setSliceMode(int sliceId, const QString& neutral)
     r.sinceModeEdit.start();
     SliceDelta d;
     d.mode = neutralMode(*mode);
-    emit sliceChanged(sliceId, d);
+    emitSlice(sliceId, d);
     if (*rx == Rx::Main && m_tuning) {
         m_preTuneMode = *mode;    // applied when the carrier ends
         publishPassband(*rx);
@@ -2047,7 +2124,7 @@ void OrionBackend::flushWrites()
             m_lastFrequencyWriteMs = nowMs();
             SliceDelta d;
             d.frequency = static_cast<double>(*r.hz) / 1e6;
-            emit sliceChanged(sliceForRx(rx), d);
+            emitSlice(sliceForRx(rx), d);
             m_scheduler.noteDialMoved(rx, nowMs());
             if (rx == Rx::Main) {
                 publishPan();
@@ -2230,10 +2307,10 @@ void OrionBackend::setActiveSlice(int sliceId)
     }
     SliceDelta off;
     off.active = false;
-    emit sliceChanged(previous, off);
+    emitSlice(previous, off);
     SliceDelta on;
     on.active = true;
-    emit sliceChanged(sliceId, on);
+    emitSlice(sliceId, on);
 }
 
 void OrionBackend::setKeying(bool key, const AetherSDR::TxCoordinator::Operation& operation,
@@ -3035,6 +3112,84 @@ void OrionBackend::invokeExtension(const QString& ns, const QString& verb,
         setTxVfo(vfo.at(0).toLatin1(), /*park=*/false);
         if (requestId != 0) {
             emit extensionResult(requestId, true);
+        }
+        return;
+    }
+    // The radio's routing matrices, for the Radio Setup page. routing.get answers
+    // {ant: "MSN" (per port ANT1, ANT2, RX-ANT: M, S, B or N; empty until the
+    // radio has answered), main, sub, tx: "A"/"B"/"N"}. routing.set takes any of
+    // ant (three letters) and main / sub / tx (letters), and asks the radio back.
+    // Routing only; nothing here keys.
+    if (ns == QLatin1String("orion")
+        && (verb == QLatin1String("routing.get") || verb == QLatin1String("routing.set"))) {
+        if (verb == QLatin1String("routing.set")) {
+            const QVariantMap m = arg.toMap();
+            if (!m_connected) {
+                if (requestId != 0) {
+                    emit extensionError(requestId, tr("The Orion is not connected."));
+                }
+                return;
+            }
+            if (m.contains(QStringLiteral("ant"))) {
+                const QByteArray a = m.value(QStringLiteral("ant")).toString().toLatin1();
+                const QByteArray cmd = a.size() == 3 ? setAntennaRouting(a[0], a[1], a[2])
+                                                     : QByteArray();
+                if (!cmd.isEmpty()) {
+                    send(cmd);
+                    m_antRouting = {cmd[3], cmd[4], cmd[5]};
+                    m_antKnown = true;
+                    m_pendingAntRouting = m_antRouting;
+                    m_sinceAntEdit.start();
+                    publishAntennas();
+                    const quint64 generation = m_generation;
+                    QTimer::singleShot(kRoutingReadbackMs, this, [this, generation] {
+                        if (generation == m_generation && m_connected) {
+                            send(queryAntennaRouting());
+                        }
+                    });
+                }
+            }
+            if (m.contains(QStringLiteral("main")) || m.contains(QStringLiteral("sub"))
+                || m.contains(QStringLiteral("tx"))) {
+                const auto letter = [&](const char* key, char fallback) {
+                    const QString v = m.value(QLatin1String(key)).toString();
+                    return v.size() == 1 ? v.at(0).toLatin1() : fallback;
+                };
+                const char mainRx = letter("main", m_kvMain);
+                const char subRx = letter("sub", m_kvSub);
+                const char tx = letter("tx", m_txVfo.value_or('A'));
+                const QByteArray cmd = setVfoAssignment(mainRx, subRx, tx);
+                if (!cmd.isEmpty()) {
+                    send(cmd);
+                    m_kvMain = mainRx;
+                    m_kvSub = subRx;
+                    if (tx == 'A' || tx == 'B') {
+                        m_pendingTxVfo = tx;
+                        m_sinceRoutingEdit.start();
+                        publishTxVfo(tx);
+                    }
+                    const quint64 generation = m_generation;
+                    QTimer::singleShot(kRoutingReadbackMs, this, [this, generation] {
+                        if (generation == m_generation && m_connected) {
+                            send(queryVfoAssignment());
+                        }
+                    });
+                }
+            }
+        }
+        QVariantMap out;
+        QString ant;
+        if (m_antKnown) {
+            for (char c : m_antRouting) {
+                ant += QLatin1Char(c);
+            }
+        }
+        out.insert(QStringLiteral("ant"), ant);
+        out.insert(QStringLiteral("main"), QString(QLatin1Char(m_kvMain)));
+        out.insert(QStringLiteral("sub"), QString(QLatin1Char(m_kvSub)));
+        out.insert(QStringLiteral("tx"), QString(QLatin1Char(m_txVfo.value_or('A'))));
+        if (requestId != 0) {
+            emit extensionResult(requestId, out);
         }
         return;
     }

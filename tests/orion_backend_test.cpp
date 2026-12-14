@@ -597,6 +597,74 @@ int main(int argc, char** argv)
         check(got.isEmpty(), "an unknown receiver gets no answer");
     }
 
+    std::printf("-- routing matrices from the setup page (routing.get / routing.set)\n");
+    {
+        QVariantMap got;
+        const auto ask = [&](const QString& verb, const QVariantMap& f) {
+            got.clear();
+            const quint64 id = 0x0900000000000002ull;
+            auto conn = QObject::connect(&backend, &IRadioBackend::extensionResult,
+                                         [&](quint64 rid, const QVariant& v) {
+                                             if (rid == id) got = v.toMap();
+                                         });
+            backend.invokeExtension(QStringLiteral("orion"), verb, id, f);
+            QObject::disconnect(conn);
+        };
+        ask(QStringLiteral("routing.get"), {});
+        check(got.value(QStringLiteral("ant")).toString().size() == 3, "routing.get reports the three ports");
+        radio.sets.clear();
+        QVariantMap f;
+        f.insert(QStringLiteral("ant"), QStringLiteral("BNM"));
+        ask(QStringLiteral("routing.set"), f);
+        check(waitFor([&] { return radio.sets.contains("*KABNM"); }, 1000),
+              "routing.set sends *KA with the three letters");
+        check(got.value(QStringLiteral("ant")).toString() == QLatin1String("BNM"),
+              "and answers with the new matrix at once");
+        radio.sets.clear();
+        QVariantMap v;
+        v.insert(QStringLiteral("tx"), QStringLiteral("B"));
+        ask(QStringLiteral("routing.set"), v);
+        check(waitFor([&] { return radio.sets.contains("*KVABB"); }, 1000),
+              "routing.set tx B sends *KV with main and sub kept");
+        QVariantMap bad;
+        bad.insert(QStringLiteral("ant"), QStringLiteral("XXX"));
+        radio.sets.clear();
+        ask(QStringLiteral("routing.set"), bad);
+        check(!radio.sets.contains("*KAXXX"), "an invalid matrix is never sent");
+        f.insert(QStringLiteral("ant"), QStringLiteral("MSN"));
+        ask(QStringLiteral("routing.set"), f);
+        v.insert(QStringLiteral("tx"), QStringLiteral("A"));
+        ask(QStringLiteral("routing.set"), v);
+    }
+
+    std::printf("-- closing and restoring the sub's flag\n");
+    {
+        int removed = -1;
+        int deltasForSub = 0;
+        const auto c1 = QObject::connect(&backend, &IRadioBackend::sliceRemoved,
+                                         [&](int id) { removed = id; });
+        const auto c2 = QObject::connect(&backend, &IRadioBackend::sliceChanged,
+                                         [&](int id, const SliceDelta&) { if (id == 1) ++deltasForSub; });
+        check(!backend.removeSlice(0), "the main slice cannot be closed");
+        check(backend.removeSlice(1), "the sub's flag can be closed");
+        check(removed == 1, "and the model is told the slice is gone");
+        check(!backend.removeSlice(1), "closing it twice is refused");
+        deltasForSub = 0;
+        backend.setSliceFrequency(1, 7'050'000.0);
+        QElapsedTimer settle;
+        settle.start();
+        while (settle.elapsed() < 400) {
+            QCoreApplication::processEvents(QEventLoop::AllEvents, 10);
+            usleep(2000);
+        }
+        check(deltasForSub == 0, "nothing about the hidden sub reaches the model");
+        check(backend.createSlice(QString(), 7'050'000.0), "the + button brings it back");
+        check(deltasForSub > 0, "the sub is announced again");
+        check(!backend.createSlice(QString(), 7'050'000.0), "adding a second sub is refused");
+        QObject::disconnect(c1);
+        QObject::disconnect(c2);
+    }
+
     std::printf("-- a locked B is never parked or tuned\n");
     radio.bLocked = true;
     check(waitFor([&] { return slices[1].locked == true; }, 10000), "B's front-panel lock is read within a poll lap");

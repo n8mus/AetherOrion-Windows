@@ -148,6 +148,8 @@ public:
     ReceiveDispatch requestSliceControl(int sliceId, const SliceControlRequest& request) override;
     ReceiveDispatch requestSliceAudio(int sliceId, const SliceAudioRequest& request) override;
     // The antenna per receiver (*KA): ANT1, ANT2 or the RX-only jack.
+    bool createSlice(const QString& panId, double frequencyHz) override;
+    bool removeSlice(int sliceId) override;
     ReceiveDispatch requestSliceRxAntenna(int sliceId, const QString& antenna) override;
     void setSliceAudioMute(int sliceId, bool mute) override;
     void setSliceAudioGain(int sliceId, int gainPercent) override;
@@ -298,6 +300,8 @@ private:
     std::optional<std::array<char, 3>> m_pendingAntRouting;
     QElapsedTimer m_sinceAntEdit;
     void publishAntennas();
+    void emitSlice(int sliceId, const SliceDelta& delta);
+    bool m_subHidden = false;   // the sub's flag was closed
     QElapsedTimer m_sinceRoutingEdit;
     char m_kvMain = 'A';
     char m_kvSub = 'B';

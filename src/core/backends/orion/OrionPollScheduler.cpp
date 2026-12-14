@@ -63,7 +63,7 @@ QList<QByteArray> OrionPollScheduler::next(qint64 nowMs)
         return frequency(mainMoving ? Rx::Main : Rx::Sub, nowMs);
     }
     if (tick % kSlowWheelEveryTicks == 3) {
-        const int item = m_slowWheel++ % 8;
+        const int item = m_slowWheel++ % 9;
         switch (item) {
         case 0:
             return {queryVfoAssignment()};
@@ -80,6 +80,9 @@ QList<QByteArray> OrionPollScheduler::next(qint64 nowMs)
         case 6:
             // The front panel can switch the tuner in or out.
             return {queryTuner()};
+        case 7:
+            // The front panel can move the antennas.
+            return {queryAntennaRouting()};
         default:
             // The radio's own volume knobs (shown when PC Audio is off).
             return {queryAfVolume(Rx::Main), queryAfVolume(Rx::Sub)};

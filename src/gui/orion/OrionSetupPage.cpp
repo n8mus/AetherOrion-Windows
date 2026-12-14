@@ -8,6 +8,7 @@
 #include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
+#include <QGridLayout>
 #include <QGroupBox>
 #include <QLabel>
 #include <QLineEdit>
@@ -105,6 +106,110 @@ QWidget* buildOrionSetupPage(RadioModel* model)
     }
     audioLay->addLayout(audioForm);
     vbox->addWidget(audioBox);
+
+    // ---- antenna and VFO routing (*KA, *KV) -----------------------------------
+    auto* routeBox = new QGroupBox(QObject::tr("Antennas and VFO roles"));
+    auto* routeLay = new QVBoxLayout(routeBox);
+    auto* routeIntro = new QLabel(QObject::tr(
+        "Which receiver listens on each antenna port, and which VFO does what, the way "
+        "the radio's own routing screen has it. The transmitter uses the main receiver's "
+        "ANT1 or ANT2; on the RX-only jack it stays on the antenna it had."));
+    routeIntro->setWordWrap(true);
+    routeLay->addWidget(routeIntro);
+    auto* routeGrid = new QGridLayout;
+    routeGrid->addWidget(new QLabel(QObject::tr("Port")), 0, 0);
+    routeGrid->addWidget(new QLabel(QObject::tr("Main")), 0, 1);
+    routeGrid->addWidget(new QLabel(QObject::tr("Sub")), 0, 2);
+    const std::array<QString, 3> portNames{QObject::tr("ANT 1"), QObject::tr("ANT 2"),
+                                           QObject::tr("RX-only jack")};
+    auto antBoxes = std::make_shared<std::array<std::array<QPointer<QCheckBox>, 2>, 3>>();
+    for (int p = 0; p < 3; ++p) {
+        routeGrid->addWidget(new QLabel(portNames[static_cast<std::size_t>(p)]), p + 1, 0);
+        for (int c = 0; c < 2; ++c) {
+            auto* cb = new QCheckBox;
+            cb->setObjectName(QStringLiteral("orionAnt%1%2").arg(p).arg(c == 0 ? 'M' : 'S'));
+            (*antBoxes)[static_cast<std::size_t>(p)][static_cast<std::size_t>(c)] = cb;
+            routeGrid->addWidget(cb, p + 1, c + 1);
+        }
+    }
+    routeLay->addLayout(routeGrid);
+    auto* roleForm = new QFormLayout;
+    const auto roleCombo = [](bool allowNone) {
+        auto* c = new QComboBox;
+        c->addItem(QObject::tr("VFO A"), QStringLiteral("A"));
+        c->addItem(QObject::tr("VFO B"), QStringLiteral("B"));
+        if (allowNone) c->addItem(QObject::tr("None"), QStringLiteral("N"));
+        return c;
+    };
+    auto* roleTx = roleCombo(false);
+    roleTx->setObjectName(QStringLiteral("orionRoleTx"));
+    auto* roleMain = roleCombo(false);
+    roleMain->setObjectName(QStringLiteral("orionRoleMain"));
+    auto* roleSub = roleCombo(true);
+    roleSub->setObjectName(QStringLiteral("orionRoleSub"));
+    roleForm->addRow(QObject::tr("Transmit on:"), roleTx);
+    roleForm->addRow(QObject::tr("Main receiver:"), roleMain);
+    roleForm->addRow(QObject::tr("Sub receiver:"), roleSub);
+    routeLay->addLayout(roleForm);
+    vbox->addWidget(routeBox);
+
+    const auto routeFill = [=](const QVariantMap& m) {
+        const QString ant = m.value(QStringLiteral("ant")).toString();
+        for (int p = 0; p < 3 && ant.size() == 3; ++p) {
+            const QChar l = ant.at(p);
+            for (int c = 0; c < 2; ++c) {
+                QCheckBox* cb = (*antBoxes)[static_cast<std::size_t>(p)][static_cast<std::size_t>(c)];
+                if (!cb) continue;
+                const QSignalBlocker b(cb);
+                cb->setChecked(l == QLatin1Char('B') || l == QLatin1Char(c == 0 ? 'M' : 'S'));
+            }
+        }
+        const auto set = [&](QComboBox* box, const char* key) {
+            const QSignalBlocker b(box);
+            const int i = box->findData(m.value(QLatin1String(key)).toString());
+            if (i >= 0) box->setCurrentIndex(i);
+        };
+        set(roleTx, "tx");
+        set(roleMain, "main");
+        set(roleSub, "sub");
+    };
+    const auto routeRefresh = [=] {
+        if (orionConnected(model)) {
+            askOrion(model, page, QStringLiteral("routing.get"), routeFill);
+        }
+    };
+    const auto routeSend = [=](const QVariantMap& f) {
+        if (!orionConnected(model)) return;
+        model->invokeBackendExtension(QStringLiteral("orion"), QStringLiteral("routing.set"), 0, f);
+        QTimer::singleShot(600, page, [=] { routeRefresh(); });
+    };
+    for (int p = 0; p < 3; ++p) {
+        for (int c = 0; c < 2; ++c) {
+            QCheckBox* cb = (*antBoxes)[static_cast<std::size_t>(p)][static_cast<std::size_t>(c)];
+            QObject::connect(cb, &QCheckBox::toggled, page, [=](bool) {
+                QString ant;
+                for (int q = 0; q < 3; ++q) {
+                    const bool m = (*antBoxes)[static_cast<std::size_t>(q)][0]->isChecked();
+                    const bool s = (*antBoxes)[static_cast<std::size_t>(q)][1]->isChecked();
+                    ant += QLatin1Char(m && s ? 'B' : m ? 'M' : s ? 'S' : 'N');
+                }
+                QVariantMap f;
+                f.insert(QStringLiteral("ant"), ant);
+                routeSend(f);
+            });
+        }
+    }
+    const auto roleSend = [=](const QString& key, QComboBox* box) {
+        QVariantMap f;
+        f.insert(key, box->currentData().toString());
+        routeSend(f);
+    };
+    QObject::connect(roleTx, &QComboBox::activated, page,
+                     [=](int) { roleSend(QStringLiteral("tx"), roleTx); });
+    QObject::connect(roleMain, &QComboBox::activated, page,
+                     [=](int) { roleSend(QStringLiteral("main"), roleMain); });
+    QObject::connect(roleSub, &QComboBox::activated, page,
+                     [=](int) { roleSend(QStringLiteral("sub"), roleSub); });
 
     // ---- the radio's AGC -------------------------------------------------------
     auto* agcBox = new QGroupBox(QObject::tr("AGC (the radio's own)"));
@@ -372,6 +477,7 @@ QWidget* buildOrionSetupPage(RadioModel* model)
         notConnected->setVisible(!on);
         audioBox->setEnabled(on);
         agcBox->setEnabled(on);
+        routeBox->setEnabled(on);
         skimBox->setEnabled(on);
         gainBox->setEnabled(on);
         if (!on || !pagePtr) {
@@ -389,6 +495,7 @@ QWidget* buildOrionSetupPage(RadioModel* model)
         askOrion(model, page, QStringLiteral("skimmer.get"), fillSkimmer);
         askOrion(model, page, QStringLiteral("sdr.gain.get"), fillGain);
         agcRefresh();
+        routeRefresh();
     };
 
     for (std::size_t i = 0; i < keys.size(); ++i) {
@@ -428,6 +535,7 @@ QWidget* buildOrionSetupPage(RadioModel* model)
     QObject::connect(tick, &QTimer::timeout, page, [=] {
         if (pagePtr && pagePtr->isVisible() && orionConnected(model)) {
             askOrion(model, page, QStringLiteral("skimmer.get"), fillSkimmer);
+            routeRefresh();
         }
     });
     tick->start();
