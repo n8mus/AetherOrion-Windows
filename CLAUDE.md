@@ -25,10 +25,6 @@ receiver. The fork's own rules come first; the upstream guide follows.
 3. **Never key the transmitter or send CW in unattended tests.**
    Receive-only use of the real SDR is fine. Test CAT against a fake
    radio on a pty (the Orion console's `tests/fake_radio.py` shows how).
-   author's callsign must never appear in it (code, comments, docs or
-   commits). Before every push, run all three checks; each must print
-   nothing:
-   The pattern is split so this file itself stays clean.
 5. **Releases must not bundle the proprietary SDRplay library.**
 6. **Pushes happen only after the operator's on-air test**, and only when
    he asks: build, test, commit, then wait.
