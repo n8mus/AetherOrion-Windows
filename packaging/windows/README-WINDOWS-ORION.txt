@@ -32,6 +32,10 @@ SETTINGS
    the COM port. Its panel button is labelled LP100.
  - Call list for skimmer and contest: put MASTER.SCP beside AetherSDR.exe or
    in %LOCALAPPDATA%\AetherSDR.
+ - Ham Radio Deluxe: if HRD Logbook is on this PC, its contacts are copied
+   into this log (Logbook menu switches that off). Logbook window, "Check
+   against HRD Logbook", sends HRD what it is missing; HRD Logbook must be
+   open. Its port is 7826 (Online logs, HRD Logbook).
 
 NOT YET TESTED ON WINDOWS
 

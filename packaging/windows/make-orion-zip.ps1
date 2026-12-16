@@ -42,8 +42,9 @@ Copy-Item third_party\qtkeychain\bin\qt6keychain.dll (Join-Path $QtDir "bin") -F
 $env:PATH = "$(Join-Path $QtDir 'bin');$((Resolve-Path third_party\fftw3\bin).Path);$env:PATH"
 & $windeployqt "$stage\AetherSDR.exe" --release --no-translations --no-system-d3d-compiler
 if ($LASTEXITCODE -ne 0) { Fail "windeployqt failed" }
-# Only SQLite is used; the other SQL drivers need client libraries we lack.
-Get-ChildItem "$stage\sqldrivers\*.dll" | Where-Object { $_.Name -ne "qsqlite.dll" } | Remove-Item
+# SQLite (our log) and ODBC (reading HRD Logbook); the other drivers need
+# client libraries we lack.
+Get-ChildItem "$stage\sqldrivers\*.dll" | Where-Object { $_.Name -notin "qsqlite.dll", "qsqlodbc.dll" } | Remove-Item
 Copy-Item third_party\qtkeychain\bin\qt6keychain.dll $stage -Force
 Copy-Item third_party\fftw3\bin\libfftw3-3.dll, third_party\fftw3\bin\libfftw3f-3.dll $stage
 Get-ChildItem "$BuildDir\*.dll" | Where-Object { -not (Test-Path (Join-Path $stage $_.Name)) } |

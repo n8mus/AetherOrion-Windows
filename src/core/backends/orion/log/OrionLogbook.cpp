@@ -2,7 +2,7 @@
 
 #include "core/AppSettings.h"
 #include "core/CtyDatParser.h"
-#include "core/backends/orion/log/CqrlogSync.h"
+#include "core/backends/orion/log/StationSync.h"
 #include "core/backends/orion/log/LogbookIndex.h"
 #include "core/backends/orion/log/OrionUploadSecrets.h"
 #include "core/backends/orion/log/QslUploader.h"
@@ -38,8 +38,8 @@ bool OrionLogbook::open(const QString& path, const QString& ctyPath, QString* er
         }
         return false;
     }
-    m_sync = std::make_unique<CqrlogSync>(&m_db, m_cty.get());
-    connect(m_sync.get(), &CqrlogSync::pulled, this, &OrionLogbook::pulledFromCqrlog);
+    m_sync = std::make_unique<StationSync>(&m_db, m_cty.get());
+    connect(m_sync.get(), &StationSync::pulled, this, &OrionLogbook::pulledFromCqrlog);
     m_index = std::make_unique<LogbookIndex>();
     m_index->attachCty(m_cty.get());
     m_index->attachDb(&m_db);   // rebuilt whenever the log changes
@@ -164,7 +164,11 @@ quint16 OrionLogbook::bridgePort()
 
 bool OrionLogbook::mirrorsToCqrlog()
 {
+#ifdef Q_OS_WIN
+    return false;   // no cqrlog; HRD has its own mirror under Online logs
+#else
     return AppSettings::instance().value(QStringLiteral("OrionLog/mirrorCqrlog"), true).toBool();
+#endif
 }
 
 // One QSO -> cqrlog's bridge, as the console's mirrorToCqrlog does (the

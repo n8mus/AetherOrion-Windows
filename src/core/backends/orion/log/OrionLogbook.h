@@ -27,6 +27,12 @@ class CtyDatParser;
 namespace AetherSDR::orion::logbook {
 
 class CqrlogSync;
+class HrdSync;
+#ifdef Q_OS_WIN
+using StationSync = HrdSync;
+#else
+using StationSync = CqrlogSync;
+#endif
 class LogbookIndex;
 class OrionUploadSecrets;
 class QslUploader;
@@ -65,7 +71,7 @@ public:
     // 'N' never worked, 'B' worked on another band, 'W' worked this band,
     // 'C' confirmed this band, '?' no data yet.
     LogbookIndex* index() { return m_index.get(); }
-    CqrlogSync* cqrlogSync() { return m_sync.get(); }
+    StationSync* cqrlogSync() { return m_sync.get(); }
     // Online logs (LoTW, eQSL, QRZ, ClubLog, HRDLOG; HRD and N1MM mirrors).
     QslUploader* uploader() { return m_uploader.get(); }
     OrionUploadSecrets* uploadSecrets() { return m_secrets.get(); }
@@ -101,7 +107,7 @@ private:
 
     LogDb m_db;
     std::unique_ptr<CtyDatParser> m_cty;
-    std::unique_ptr<CqrlogSync> m_sync;
+    std::unique_ptr<StationSync> m_sync;
     std::unique_ptr<LogbookIndex> m_index;
     std::unique_ptr<WsjtxListener> m_wsjtx;
     std::unique_ptr<OrionUploadSecrets> m_secrets;

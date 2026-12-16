@@ -5,6 +5,9 @@
 // service's address a setting (tests point it at a local stand-in), and
 // AetherSDR as the program id.
 #include "core/backends/orion/log/QslUploader.h"
+#ifdef Q_OS_WIN
+#include "core/backends/orion/log/HrdSync.h"
+#endif
 
 #include <QCoreApplication>
 #include <QDateTime>
@@ -386,6 +389,12 @@ void QslUploader::mirrorToLoggers(const Qso& q) {
         const QString ip = cfg("hrd/ip", "127.0.0.1");
         const quint16 port =
             quint16(AppSettings::instance().value("OrionUp/hrd/port", 7826).toUInt());
+#ifdef Q_OS_WIN
+        HrdSync::addToHrd({HrdSync::dbAddCommand(q)}, this, ip, port,
+                          [this](int added, const QString& why) {
+            if (!added) emit serviceResult("hrd", false, "HRD Logbook did not take it: " + why);
+        });
+#else
         AdifRecord r = LogDb::toAdif(q);
         // HRD wants the frequency without the decimal point (Hz digits).
         if (r.contains("FREQ"))
@@ -410,6 +419,7 @@ void QslUploader::mirrorToLoggers(const Qso& q) {
             sock->deleteLater();
         });
         sock->connectToHost(ip, port);
+#endif
     }
 }
 

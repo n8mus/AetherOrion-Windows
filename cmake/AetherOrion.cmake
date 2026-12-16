@@ -93,6 +93,7 @@ else()
             src/core/backends/orion/log/Adif.h
             src/core/backends/orion/log/CqrlogSync.cpp
             src/core/backends/orion/log/CqrlogSync.h
+            src/core/backends/orion/log/StationSync.h
             src/core/backends/orion/log/LogDb.cpp
             src/core/backends/orion/log/LogDb.h
             src/core/backends/orion/log/LogbookIndex.cpp
@@ -106,6 +107,11 @@ else()
             src/core/backends/orion/log/QslUploader.cpp
             src/core/backends/orion/log/QslUploader.h
             src/core/backends/orion/log/QsoContext.h)
+        if(WIN32)
+            target_sources(aethercore PRIVATE
+                src/core/backends/orion/log/HrdSync.cpp
+                src/core/backends/orion/log/HrdSync.h)
+        endif()
         target_sources(AetherSDR PRIVATE
             src/gui/orion/OrionLogbookUi.cpp
             src/gui/orion/OrionLogbookUi.h)

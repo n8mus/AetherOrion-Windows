@@ -11,7 +11,7 @@
 #include "core/backends/orion/log/LogbookIndex.h"
 #include "core/CallsignInfo.h"
 #include "core/CallsignLookupService.h"
-#include "core/backends/orion/log/CqrlogSync.h"
+#include "core/backends/orion/log/StationSync.h"
 #include "core/backends/orion/log/OrionLogbook.h"
 #include "core/backends/orion/log/OrionUploadSecrets.h"
 #include "core/backends/orion/log/QslUploader.h"
@@ -60,7 +60,8 @@
 
 namespace AetherSDR {
 
-using orion::logbook::CqrlogSync;
+using orion::logbook::StationSync;
+using orion::logbook::kStationLog;
 using orion::logbook::OrionUploadSecrets;
 using orion::logbook::QslUploader;
 using orion::logbook::OrionLogbook;
@@ -132,6 +133,31 @@ QString neededText(QChar st, const QString& what)
 }
 
 // The Log QSO window: the console's New-QSO flow in AetherSDR's widgets.
+// Inputs, tables and check boxes with a surface and an edge of their own: on
+// a dark theme the unstyled ones are black on black.
+void applyFieldStyle(QWidget* window)
+{
+    AetherSDR::ThemeManager& theme = AetherSDR::ThemeManager::instance();
+    QString boxes = AetherSDR::ThemeManager::checkBoxIndicatorStyle();
+    boxes += QString(boxes).replace(QStringLiteral("QCheckBox"), QStringLiteral("QGroupBox"));
+    theme.applyStyleSheet(window, boxes + QStringLiteral(
+        "QCheckBox::indicator:checked, QGroupBox::indicator:checked {"
+        " background: {{color.accent}}; }"
+        "QLineEdit, QDateTimeEdit, QSpinBox {"
+        " background: {{color.background.0}};"
+        " color: {{color.text.primary}};"
+        " border: 1px solid {{color.border.strong}};"
+        " border-radius: 3px; padding: 3px 6px; }"
+        "QLineEdit:focus, QDateTimeEdit:focus, QSpinBox:focus {"
+        " border-color: {{color.accent}}; }"
+        "QLineEdit:disabled, QSpinBox:disabled { color: {{color.text.secondary}}; }"
+        "QTableWidget, QTableView, QListWidget {"
+        " background: {{color.background.0}};"
+        " alternate-background-color: {{color.background.1}};"
+        " border: 1px solid {{color.border.strong}};"
+        " gridline-color: {{color.border.subtle}}; }"));
+}
+
 class OrionQsoDialog : public QDialog {
     Q_OBJECT
 
@@ -159,18 +185,7 @@ public:
         // an unstyled input is black on black, and the operator cannot see
         // where the fields are — only where the text happens to be. Theme
         // tokens, so it follows the app's theme rather than pinning colours.
-        AetherSDR::ThemeManager::instance().applyStyleSheet(this,
-            "QLineEdit, QDateTimeEdit {"
-            " background: {{color.background.0}};"
-            " color: {{color.text.primary}};"
-            " border: 1px solid {{color.border.strong}};"
-            " border-radius: 3px; padding: 3px 6px; }"
-            "QLineEdit:focus, QDateTimeEdit:focus {"
-            " border-color: {{color.accent}}; }"
-            "QLineEdit:disabled { color: {{color.text.secondary}}; }"
-            "QTableWidget { background: {{color.background.0}};"
-            " alternate-background-color: {{color.background.1}};"
-            " gridline-color: {{color.border.subtle}}; }");
+        applyFieldStyle(this);
         auto* vbox = new QVBoxLayout(this);
 
         // ── Call row: the call, the three things you do with it, country ──
@@ -918,6 +933,7 @@ public:
         , m_book(book)
     {
         setWindowTitle(tr("Logbook"));
+        applyFieldStyle(this);
         resize(1000, 560);
         auto* vbox = new QVBoxLayout(this);
 
@@ -971,9 +987,9 @@ public:
         auto* delBtn = new QPushButton(tr("Delete selected"));
         auto* importBtn = new QPushButton(tr("Import ADIF..."));
         auto* exportBtn = new QPushButton(tr("Export ADIF..."));
-        auto* cqrBtn = new QPushButton(tr("Check against cqrlog"));
-        cqrBtn->setToolTip(tr("Find QSOs that are in this log but not in cqrlog, then offer "
-                              "to send them (cqrlog must be running)"));
+        auto* cqrBtn = new QPushButton(tr("Check against %1").arg(kStationLog));
+        cqrBtn->setToolTip(tr("Find QSOs that are in this log but not in %1, then offer "
+                              "to send them (%1 must be running)").arg(kStationLog));
         auto* closeBtn = new QPushButton(tr("Close"));
         row->addWidget(delBtn);
         row->addWidget(importBtn);
@@ -1017,32 +1033,32 @@ public:
                                                              : err);
         });
         connect(cqrBtn, &QPushButton::clicked, this, [this] {
-            m_status->setText(tr("Asking cqrlog..."));
+            m_status->setText(tr("Asking %1...").arg(kStationLog));
             m_book->cqrlogSync()->checkMissing();
         });
         // Nothing is sent to cqrlog without the operator's say-so (console).
-        connect(m_book->cqrlogSync(), &CqrlogSync::missingReady, this,
+        connect(m_book->cqrlogSync(), &StationSync::missingReady, this,
                 [this](const QList<qint64>& ids, const QString& error) {
             if (!error.isEmpty()) {
                 m_status->setText(error);
                 return;
             }
             if (ids.isEmpty()) {
-                m_status->setText(tr("cqrlog has every QSO in this log."));
+                m_status->setText(tr("%1 has every QSO in this log.").arg(kStationLog));
                 return;
             }
-            if (QMessageBox::question(this, tr("Check against cqrlog"),
-                                      tr("%1 QSO(s) in this log are not in cqrlog. Send them "
-                                         "to cqrlog now?").arg(ids.size()))
+            if (QMessageBox::question(this, tr("Check against %1").arg(kStationLog),
+                                      tr("%1 QSO(s) in this log are not in %2. Send them "
+                                         "there now?").arg(ids.size()).arg(kStationLog))
                 == QMessageBox::Yes) {
+                m_status->setText(tr("Sending %1 QSO(s) to %2...").arg(ids.size()).arg(kStationLog));
                 m_book->cqrlogSync()->sendMissing(ids);
-                m_status->setText(tr("Sending %1 QSO(s) to cqrlog...").arg(ids.size()));
             } else {
-                m_status->setText(tr("%1 QSO(s) not in cqrlog; nothing sent.").arg(ids.size()));
+                m_status->setText(tr("%1 QSO(s) not in %2; nothing sent.").arg(ids.size()).arg(kStationLog));
             }
         });
-        connect(m_book->cqrlogSync(), &CqrlogSync::pushedToCqrlog, this,
-                [this](int sent) { m_status->setText(tr("%1 QSO(s) sent to cqrlog.").arg(sent)); });
+        connect(m_book->cqrlogSync(), &StationSync::pushedToCqrlog, this,
+                [this](int sent) { m_status->setText(tr("%1 QSO(s) sent to %2.").arg(sent).arg(kStationLog)); });
         connect(closeBtn, &QPushButton::clicked, this, &QDialog::hide);
         updateCount();
     }
@@ -1070,7 +1086,7 @@ private:
         const QModelIndexList rows = m_table->selectionModel()->selectedRows();
         if (rows.isEmpty()) return;
         if (QMessageBox::question(this, tr("Delete QSOs"),
-                                  tr("Delete %1 QSO(s) from this log? cqrlog is not changed.")
+                                  tr("Delete %1 QSO(s) from this log? Your other logger is not changed.")
                                       .arg(rows.size()))
             != QMessageBox::Yes) {
             return;
@@ -1107,12 +1123,13 @@ public:
         , m_book(book)
     {
         setWindowTitle(tr("Online logs"));
+        applyFieldStyle(this);
         resize(720, 780);
         auto* outer = new QVBoxLayout(this);
         auto* intro = new QLabel(tr(
             "Each QSO you log is sent at once to every service switched on here, and every "
             "result is listed below. Passwords, keys and codes are kept in the system "
-            "keychain, never in AetherSDR's settings file. QSOs brought in from cqrlog or an "
+            "keychain, never in AetherSDR's settings file. QSOs brought in from your other logger or an "
             "ADIF file count as already uploaded and are never sent."));
         intro->setWordWrap(true);
         outer->addWidget(intro);
@@ -1262,6 +1279,12 @@ private:
         box->setCheckable(true);
         const QString key = QStringLiteral("OrionUp/") + svc + QStringLiteral("/enabled");
         box->setChecked(AppSettings::instance().value(key, false).toBool());
+        // A tick in the title too, so on and off read at a glance.
+        const auto mark = [box, title](bool on) {
+            box->setTitle(on ? QStringLiteral("\u2713 ") + title : title);
+        };
+        mark(box->isChecked());
+        connect(box, &QGroupBox::toggled, box, mark);
         connect(box, &QGroupBox::toggled, this, [key](bool on) {
             AppSettings::instance().setValue(key, on);
             AppSettings::instance().save();
@@ -1444,7 +1467,7 @@ void installOrionLogbook(QMainWindow* window, QMenuBar* bar, RadioModel* model,
     auto* browseAct = menu->addAction(QObject::tr("Logbook..."));
     browseAct->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+B")));
     browseAct->setToolTip(QObject::tr("The whole log: search, edit, delete, ADIF, and a check "
-                                      "against cqrlog"));
+                                      "against %1").arg(kStationLog));
     auto* onlineAct = menu->addAction(QObject::tr("Online logs..."));
     onlineAct->setToolTip(QObject::tr("LoTW, eQSL, QRZ logbook, ClubLog and HRDLOG uploads, and "
                                       "the HRD / N1MM+ mirrors"));
@@ -1454,16 +1477,19 @@ void installOrionLogbook(QMainWindow* window, QMenuBar* bar, RadioModel* model,
     menu->addSeparator();
     auto* mirrorAct = menu->addAction(QObject::tr("Send each QSO to cqrlog"));
     mirrorAct->setCheckable(true);
+#ifdef Q_OS_WIN
+    mirrorAct->setVisible(false);
+#endif
     mirrorAct->setChecked(OrionLogbook::mirrorsToCqrlog());
     mirrorAct->setToolTip(QObject::tr("Mirror every logged QSO to cqrlog's bridge on "
                                       "localhost:%1").arg(OrionLogbook::bridgePort()));
-    auto* pullAct = menu->addAction(QObject::tr("Bring in QSOs logged in cqrlog"));
+    auto* pullAct = menu->addAction(QObject::tr("Bring in QSOs logged in %1").arg(kStationLog));
     pullAct->setCheckable(true);
     pullAct->setChecked(AppSettings::instance()
                             .value(QStringLiteral("OrionLog/cqrlogSync"), true).toBool());
-    pullAct->setToolTip(QObject::tr("While cqrlog is running, its new QSOs are copied into "
-                                    "this log every couple of minutes (takes effect at the "
-                                    "next start)"));
+    pullAct->setToolTip(QObject::tr("New QSOs from %1 are copied into this log every "
+                                    "couple of minutes (takes effect at the next start)")
+                            .arg(kStationLog));
     auto* wsjtxAct = menu->addAction(QObject::tr("Log WSJT-X QSOs"));
     wsjtxAct->setCheckable(true);
     wsjtxAct->setChecked(AppSettings::instance()
