@@ -417,6 +417,32 @@ QWidget* buildOrionSetupPage(RadioModel* model)
     meLay->addLayout(meForm);
     vbox->addWidget(meBox);
 
+    // Station serial ports. Linux finds these by udev name; on Windows they
+    // are COM ports the operator enters. Read at the next connect.
+    auto* portsBox = new QGroupBox(QObject::tr("Station ports"));
+    auto* portsLay = new QVBoxLayout(portsBox);
+    auto* portsIntro = new QLabel(QObject::tr(
+        "Serial ports for the station's other devices (for example COM10). Leave blank "
+        "for the default: off on Windows. Applied the next time you connect."));
+    portsIntro->setWordWrap(true);
+    portsLay->addWidget(portsIntro);
+    auto* portsForm = new QFormLayout;
+    const auto portField = [&](const QString& label, const char* key, const QString& hint) {
+        auto* e = new QLineEdit(AppSettings::instance().value(QLatin1String(key)).toString());
+        e->setPlaceholderText(hint);
+        const QString k = QLatin1String(key);
+        QObject::connect(e, &QLineEdit::editingFinished, e, [e, k] {
+            auto& s = AppSettings::instance();
+            s.setValue(k, e->text().trimmed());
+            s.save();
+        });
+        portsForm->addRow(label, e);
+    };
+    portField(QObject::tr("DCU-3 rotor:"), "OrionPorts/rotor", QObject::tr("e.g. COM10, or none"));
+    portField(QObject::tr("WinKeyer:"), "OrionPorts/winkeyer", QObject::tr("e.g. COM3, or none"));
+    portsLay->addLayout(portsForm);
+    vbox->addWidget(portsBox);
+
     vbox->addStretch(1);
 
     QPointer<QWidget> pagePtr(page);

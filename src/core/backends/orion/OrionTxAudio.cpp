@@ -44,6 +44,16 @@ bool OrionTxAudio::open(const QString& deviceSpec, QString* error)
             found = d;
             break;
         }
+#ifdef Q_OS_WIN
+        // Windows has no PipeWire node names: the SignaLink is the "USB AUDIO
+        // CODEC" output (the description doubles the space: "USB AUDIO  CODEC").
+        if (deviceSpec.isEmpty()
+            && d.description().simplified().contains(QLatin1String("USB AUDIO CODEC"),
+                                                     Qt::CaseInsensitive)) {
+            found = d;
+            break;
+        }
+#endif
     }
     if (found.isNull()) {
         if (error) {

@@ -2890,14 +2890,21 @@ int OrionBackend::finishTxAudio(const TxCoordinator::Context& context)
 
 void OrionBackend::startPeripherals(const QVariantMap& params)
 {
-    const auto setting = [&params](const char* key, const QString& fallback) {
-        const QString v = params.value(QString::fromLatin1(key)).toString();
+    // A connect param wins; then the operator's Orion setup page entry
+    // (settingsKey, e.g. a COM port on Windows); then the built-in default.
+    const auto setting = [&params](const char* key, const QString& fallback,
+                                   const char* settingsKey = nullptr) {
+        QString v = params.value(QString::fromLatin1(key)).toString();
+        if (v.isEmpty() && settingsKey) {
+            v = AppSettings::instance().value(QLatin1String(settingsKey)).toString().trimmed();
+        }
         return v.isEmpty() ? fallback : v;
     };
     const auto off = [](const QString& v) { return v == QLatin1String("none"); };
 
     // WinKeyer: the station's FTDI by serial number, never a raw ttyUSB.
-    const QString keyerDevice = setting("orion.winkeyer.device", OrionWinKeyer::findStationKeyer());
+    const QString keyerDevice = setting("orion.winkeyer.device", OrionWinKeyer::findStationKeyer(),
+                                        "OrionPorts/winkeyer");
     if (off(keyerDevice)) {
         m_keyerStatus = tr("off");
     } else if (keyerDevice.isEmpty()) {
@@ -2934,7 +2941,14 @@ void OrionBackend::startPeripherals(const QVariantMap& params)
     }
 
     // DCU-3 rotor and rotctld on :4533.
-    const QString rotorDevice = setting("orion.rotor.device", QString::fromLatin1(OrionRotor::kStationDevice));
+#ifdef Q_OS_WIN
+    // No udev names on Windows: the rotor is off until its COM port is
+    // entered on the Orion setup page ("OrionPorts/rotor").
+    const QString rotorDefault = QStringLiteral("none");
+#else
+    const QString rotorDefault = QString::fromLatin1(OrionRotor::kStationDevice);
+#endif
+    const QString rotorDevice = setting("orion.rotor.device", rotorDefault, "OrionPorts/rotor");
     if (off(rotorDevice)) {
         m_rotorStatus = tr("off");
     } else {
