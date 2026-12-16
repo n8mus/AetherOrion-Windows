@@ -200,9 +200,28 @@ else()
     # operator's install and fftw3f. The library itself is dlopen()ed at run
     # time and never linked, so no package can bundle it (fork rule 5).
     option(ENABLE_ORION_SDRPLAY "Orion backend: SDRplay RSP2 panadapter" ON)
-    find_path(ORION_SDRPLAY_INCLUDE_DIR sdrplay_api.h)
+    find_path(ORION_SDRPLAY_INCLUDE_DIR sdrplay_api.h
+        HINTS "C:/Program Files/SDRplay/API/inc")
     if(PkgConfig_FOUND)
         pkg_check_modules(ORION_FFTW3F IMPORTED_TARGET fftw3f)
+    endif()
+    if(ORION_FFTW3F_FOUND)
+        set(ORION_FFTW3F_TARGET PkgConfig::ORION_FFTW3F)
+    else()
+        # Windows (no pkg-config): the float FFTW that scripts/setup/setup-fftw.ps1
+        # puts in third_party/fftw3 (single-precision import lib + DLL).
+        find_path(ORION_FFTW3F_INCLUDE_DIR fftw3.h
+            HINTS "${CMAKE_SOURCE_DIR}/third_party/fftw3/include")
+        find_library(ORION_FFTW3F_LIBRARY NAMES fftw3f libfftw3f libfftw3f-3
+            HINTS "${CMAKE_SOURCE_DIR}/third_party/fftw3/lib")
+        if(ORION_FFTW3F_INCLUDE_DIR AND ORION_FFTW3F_LIBRARY)
+            add_library(OrionFftw3f::OrionFftw3f UNKNOWN IMPORTED)
+            set_target_properties(OrionFftw3f::OrionFftw3f PROPERTIES
+                IMPORTED_LOCATION "${ORION_FFTW3F_LIBRARY}"
+                INTERFACE_INCLUDE_DIRECTORIES "${ORION_FFTW3F_INCLUDE_DIR}")
+            set(ORION_FFTW3F_FOUND TRUE)
+            set(ORION_FFTW3F_TARGET OrionFftw3f::OrionFftw3f)
+        endif()
     endif()
     if(NOT ENABLE_ORION_SDRPLAY)
         message(STATUS "Ten-Tec Orion ... RSP2 panadapter disabled by ENABLE_ORION_SDRPLAY=OFF")
@@ -215,7 +234,7 @@ else()
         set(AETHER_ORION_SDRPLAY ON)
         target_compile_definitions(aethercore PRIVATE AETHER_ORION_SDRPLAY)
         target_include_directories(aethercore PRIVATE ${ORION_SDRPLAY_INCLUDE_DIR})
-        target_link_libraries(aethercore PRIVATE PkgConfig::ORION_FFTW3F ${CMAKE_DL_LIBS})
+        target_link_libraries(aethercore PRIVATE ${ORION_FFTW3F_TARGET} ${CMAKE_DL_LIBS})
         target_sources(aethercore PRIVATE
             src/core/backends/orion/OrionRxAudio.cpp
             src/core/backends/orion/OrionRxAudio.h

@@ -1,4 +1,5 @@
 #include "ConnectionPanel.h"
+#include <QRegularExpression>
 #include "core/AppSettings.h"
 #include "core/backends/ConnectionSharingPolicy.h"  // in-use share gate (#4448), shared with MainWindow_Session
 #include "core/backends/anan/AnanDiscovery.h" // shared nickname + MAC->serial helpers
@@ -70,9 +71,32 @@ struct SerialRadioFamily {
     const char* family;
     const char* defaultDevice;
 };
+#ifdef Q_OS_WIN
+// Windows: no udev names; the operator picks a COM port (e.g. COM11).
+constexpr SerialRadioFamily kSerialRadioFamilies[] = {
+    {"orion", ""},
+};
+#else
 constexpr SerialRadioFamily kSerialRadioFamilies[] = {
     {"orion", "/dev/orion"},
 };
+#endif
+// A serial radio's device text: a POSIX path, or on Windows a COM port
+// (COM11).
+bool looksLikeSerialDevice(const QString& text)
+{
+    const QString t = text.trimmed();
+    if (t.startsWith(QLatin1String("/dev/")))
+        return true;
+#ifdef Q_OS_WIN
+    static const QRegularExpression com(
+        QStringLiteral(R"(^COM\d+$)"),
+        QRegularExpression::CaseInsensitiveOption);
+    return com.match(t).hasMatch();
+#else
+    return false;
+#endif
+}
 const SerialRadioFamily* serialRadioFamily(const QString& family)
 {
     for (const SerialRadioFamily& f : kSerialRadioFamilies) {
@@ -2655,7 +2679,7 @@ void ConnectionPanel::updateManualFamilyHints()
     // unless it already holds a device path the operator typed.
     if (const SerialRadioFamily* serial = serialRadioFamily(family);
         serial && m_manualIpEdit
-        && !m_manualIpEdit->text().trimmed().startsWith(QLatin1String("/dev/"))) {
+        && !looksLikeSerialDevice(m_manualIpEdit->text())) {
         m_manualIpEdit->setText(AppSettings::instance()
                                     .value(serialDeviceKey(family),
                                            QString::fromLatin1(serial->defaultDevice))
@@ -2699,7 +2723,11 @@ void ConnectionPanel::updateManualFamilyHints()
     }
     if (m_manualIpEdit) {
         m_manualIpEdit->setPlaceholderText(
+#ifdef Q_OS_WIN
+            orion ? QStringLiteral("Example: COM11")
+#else
             orion ? QStringLiteral("Example: /dev/orion")
+#endif
           : icom ? QStringLiteral("Example: radio.local or 192.168.1.90")
           : hl2  ? QStringLiteral("Example: 192.168.1.21")
           : anan ? QStringLiteral("Example: 172.16.10.14")
@@ -2813,7 +2841,7 @@ bool ConnectionPanel::isSerialRadioSerial(const QString& saved)
 {
     const qsizetype colon = saved.indexOf(QLatin1Char(':'));
     return colon > 0 && serialRadioFamily(saved.left(colon))
-        && saved.mid(colon + 1).startsWith(QLatin1String("/dev/"));
+        && looksLikeSerialDevice(saved.mid(colon + 1));
 }
 
 bool ConnectionPanel::connectSerialRadio(const QString& saved)

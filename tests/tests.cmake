@@ -9550,7 +9550,7 @@ if(AETHER_ORION_SDRPLAY)
         src/core/backends/orion/OrionSpectrum.cpp
         src/core/dsp/FftwPlannerLock.cpp)
     target_include_directories(orion_spectrum_test PRIVATE src)
-    target_link_libraries(orion_spectrum_test PRIVATE Qt6::Core PkgConfig::ORION_FFTW3F)
+    target_link_libraries(orion_spectrum_test PRIVATE Qt6::Core ${ORION_FFTW3F_TARGET})
     add_test(NAME orion_spectrum_test COMMAND orion_spectrum_test)
 
     # The host receive chain through the real WDSP: synthetic IQ only.

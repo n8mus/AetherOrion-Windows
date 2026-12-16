@@ -1,6 +1,11 @@
 #include "core/backends/orion/SdrPlayApi.h"
 
-#include <dlfcn.h>
+#ifdef _WIN32
+#  define WIN32_LEAN_AND_MEAN
+#  include <windows.h>
+#else
+#  include <dlfcn.h>
+#endif
 
 #include <mutex>
 
@@ -11,7 +16,12 @@ namespace {
 template <typename Fn>
 bool resolve(void* handle, const char* name, Fn& out)
 {
+#ifdef _WIN32
+    out = reinterpret_cast<Fn>(reinterpret_cast<void*>(
+        ::GetProcAddress(static_cast<HMODULE>(handle), name)));
+#else
     out = reinterpret_cast<Fn>(::dlsym(handle, name));
+#endif
     return out != nullptr;
 }
 
@@ -28,12 +38,24 @@ const SdrPlayApi* SdrPlayApi::load(QString* error)
         // The versioned name first: the plain .so link is a development
         // package convenience that not every install provides.
         void* handle = nullptr;
+#ifdef _WIN32
+        // Windows: the SDRplay installer puts the DLL under Program Files
+        // (not on PATH), so try the plain name, then the installed location.
+        for (const wchar_t* name : {L"sdrplay_api.dll",
+                                    L"C:\\Program Files\\SDRplay\\API\\x64\\sdrplay_api.dll"}) {
+            handle = reinterpret_cast<void*>(::LoadLibraryW(name));
+            if (handle) {
+                break;
+            }
+        }
+#else
         for (const char* name : {"libsdrplay_api.so.3", "libsdrplay_api.so"}) {
             handle = ::dlopen(name, RTLD_NOW | RTLD_LOCAL);
             if (handle) {
                 break;
             }
         }
+#endif
         if (!handle) {
             reason = QStringLiteral("the SDRplay API is not installed (libsdrplay_api not found)");
             return;
@@ -54,7 +76,11 @@ const SdrPlayApi* SdrPlayApi::load(QString* error)
             && resolve(handle, "sdrplay_api_Update", api.update);
         if (!all) {
             reason = QStringLiteral("the installed SDRplay API is missing an entry point (need v3)");
+#ifdef _WIN32
+            ::FreeLibrary(static_cast<HMODULE>(handle));
+#else
             ::dlclose(handle);
+#endif
             return;
         }
         // The handle stays open for the life of the process: the API's own

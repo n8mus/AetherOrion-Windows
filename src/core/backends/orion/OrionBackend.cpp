@@ -1409,7 +1409,7 @@ void OrionBackend::onRxAudio(int slice, const QByteArray& stereoFloat)
     const bool otherRunning = m_rxAudio[static_cast<std::size_t>(other)]
                               && m_rxAudio[static_cast<std::size_t>(other)]->isReady();
     auto& theirs = m_mixPending[static_cast<std::size_t>(other)];
-    qsizetype bytes = otherRunning ? std::min(mine.size(), theirs.size()) : mine.size();
+    qsizetype bytes = otherRunning ? (std::min)(mine.size(), theirs.size()) : mine.size();
     if (bytes == 0) {
         if (mine.size() < kMixStarvationBytes) {
             return;   // wait for the other receiver's block
@@ -1426,7 +1426,7 @@ void OrionBackend::onRxAudio(int slice, const QByteArray& stereoFloat)
     auto* out = reinterpret_cast<float*>(m_mixBuffer.data());
     for (int s = 0; s < 2; ++s) {
         auto& pending = m_mixPending[static_cast<std::size_t>(s)];
-        const qsizetype take = std::min(pending.size(), bytes);
+        const qsizetype take = (std::min)(pending.size(), bytes);
         if (take > 0 && !m_sliceMuted[static_cast<std::size_t>(s)]) {
             // A balance, not a constant-power pan: centre is unity both sides.
             const float g = m_sliceGain[static_cast<std::size_t>(s)];
