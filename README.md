@@ -1,3 +1,20 @@
+# AetherOrion for Windows (alpha)
+
+AetherSDR with a backend for the **Ten-Tec Orion (565/566)** on serial CAT and
+an **SDRplay RSP2** as the panadapter. N8EM's own build. Not affiliated with
+Ten-Tec, SDRplay or the AetherSDR project.
+
+**[Download the latest Windows zip](https://github.com/n8mus/AetherOrion-Windows/releases/latest)**,
+extract it to a folder and run `AetherSDR.exe`. Install the
+[SDRplay API](https://www.sdrplay.com/api/) first for the panadapter; it is not
+included. Setup steps are in
+[README-WINDOWS](packaging/windows/README-WINDOWS-ORION.txt).
+
+Licensed GPL-3, as AetherSDR is. What follows is the upstream AetherSDR
+README; its download links are for FlexRadio builds, not this one.
+
+---
+
 # AetherSDR
 
 **A cross-platform, open-source client for FlexRadio Systems transceivers**
