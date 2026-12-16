@@ -15,6 +15,8 @@
 #include "core/backends/orion/contest/ContestDef.h"
 
 class QProcess;
+class QAudioSink;
+class QIODevice;
 
 namespace AetherSDR::orion::contest {
 
@@ -158,7 +160,9 @@ private:
     QList<Tx> txs_;
     QList<Ev> evs_;
 
-    QProcess* player_ = nullptr;
+    QProcess* player_ = nullptr;          // Linux: pacat / pw-play
+    QAudioSink* sink_ = nullptr;          // Windows: Qt audio output
+    QIODevice* sinkIo_ = nullptr;
     QTimer tick_;
     QElapsedTimer wall_;
     qint64 pumped_ = 0;              // wall ms already pumped

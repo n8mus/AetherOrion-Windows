@@ -4,6 +4,12 @@
 #include "core/backends/orion/contest/PracticeEngine.h"
 
 #include <QProcess>
+#ifdef Q_OS_WIN
+#include <QAudioDevice>
+#include <QAudioFormat>
+#include <QAudioSink>
+#include <QMediaDevices>
+#endif
 #include <cmath>
 
 #include "core/backends/orion/contest/ContestEngine.h"   // nearMissCall (pure functions only)
@@ -147,6 +153,14 @@ void PracticeEngine::start(const ContestDef* def, const CtyLookup* cty,
 void PracticeEngine::stop() {
     active_ = false;
     tick_.stop();
+#ifdef Q_OS_WIN
+    if (sink_) {
+        sink_->stop();
+        sink_->deleteLater();
+        sink_ = nullptr;
+        sinkIo_ = nullptr;
+    }
+#endif
     if (player_) {
         player_->closeWriteChannel();
         player_->waitForFinished(300);
@@ -525,7 +539,7 @@ void PracticeEngine::pump(int ms) {
     if (!active_ || ms <= 0) return;
     const qint64 target = pos_ + qint64(ms) * (kRate / 1000);
 
-    if (audioEnabled_ && player_) {
+    if (audioEnabled_ && (player_ || sinkIo_)) {
         const int n = int(target - pos_);
         QByteArray buf(n * 2, 0);
         auto* out = reinterpret_cast<qint16*>(buf.data());
@@ -603,6 +617,37 @@ QVector<qint16> PracticeEngine::synth(const QString& text, int wpm,
 }
 
 void PracticeEngine::openAudio() {
+#ifdef Q_OS_WIN
+    // The PC's default output, but never the SignaLink ("USB AUDIO CODEC"):
+    // practice audio into the radio's sound device could key the transmitter.
+    const auto isCodec = [](const QAudioDevice& d) {
+        return d.description().simplified().contains(QLatin1String("USB AUDIO CODEC"),
+                                                     Qt::CaseInsensitive);
+    };
+    QAudioDevice out = QMediaDevices::defaultAudioOutput();
+    if (isCodec(out)) {
+        out = QAudioDevice();
+        for (const QAudioDevice& d : QMediaDevices::audioOutputs()) {
+            if (!isCodec(d)) {
+                out = d;
+                break;
+            }
+        }
+    }
+    if (!out.isNull()) {
+        QAudioFormat format;
+        format.setSampleRate(8000);
+        format.setChannelCount(1);
+        format.setSampleFormat(QAudioFormat::Int16);
+        sink_ = new QAudioSink(out, format, this);
+        sink_->setBufferSize(8000 * 2);   // one second of room
+        sinkIo_ = sink_->start();
+    }
+    if (!sinkIo_) {
+        emit status("no audio output - silent run");
+    }
+    return;
+#endif
     // Same stack as RipAudio: pulse layer first (pacat -> pipewire-pulse;
     // the native pw-play path can wedge silently after a pipewire
     // restart), pw-play fallback. Raw headerless s16 mono.
@@ -623,7 +668,8 @@ void PracticeEngine::openAudio() {
 }
 
 void PracticeEngine::writeAudio(const char* data, qint64 len) {
-    if (player_) player_->write(data, len);
+    if (sinkIo_) sinkIo_->write(data, len);
+    else if (player_) player_->write(data, len);
 }
 
 int PracticeEngine::randInt(int lo, int hi) {
