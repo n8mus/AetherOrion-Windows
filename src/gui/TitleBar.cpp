@@ -1,4 +1,5 @@
 #include "TitleBar.h"
+#include "orion/OrionVersion.h"
 #include "RoundedMenu.h"
 #include "BrandMark.h"
 #include "FramelessMessageBox.h"
@@ -264,6 +265,14 @@ TitleBar::TitleBar(QWidget* parent)
     m_brand = new BrandMark(this);
     markDragHandle(m_brand);
     m_hbox->addWidget(m_brand);
+
+    // The window is frameless, so the version has to be on this bar.
+    auto* orionVersion = new QLabel(QLatin1String(orion::kOrionVersion), this);
+    orionVersion->setToolTip(QStringLiteral("AetherSDR for Ten-Tec Orion"));
+    orionVersion->setStyleSheet(QStringLiteral(
+        "QLabel { color: #c8d8e8; font-weight: bold; background: transparent; }"));
+    markDragHandle(orionVersion);
+    m_hbox->addWidget(orionVersion);
 
     // The menu bar (Linux/Windows only — macOS puts it in the system bar) is
     // inserted here by setMenuBar(), between the brand and the radio tabs.
