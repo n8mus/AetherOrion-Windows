@@ -1,5 +1,5 @@
-AetherOrion for Windows (alpha)
-===============================
+AetherSDR-Orion for Windows (alpha)
+==================================
 
 AetherSDR with a backend for the Ten-Tec Orion (565/566) on serial CAT and
 an SDRplay RSP2 as the panadapter. N8EM's own build. Not affiliated with
@@ -44,5 +44,5 @@ NOT YET TESTED ON WINDOWS
 
 SOURCE AND LICENSE
 
- GPL-3. Source: the AetherOrion-Windows repository on GitHub (n8mus).
+ GPL-3. Source: the AetherSDR-Orion-Windows repository on GitHub (n8mus).
  Licenses of bundled components are in the licenses folder.
