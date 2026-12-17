@@ -1,4 +1,4 @@
-# Cut the AetherOrion Windows zip from an already-built tree.
+# Cut the AetherSDR-Orion Windows zip from an already-built tree.
 #
 # Run from a shell where dumpbin resolves (x64 Native Tools prompt), in the
 # repo root, after `cmake --build build --target AetherSDR`:
@@ -26,7 +26,7 @@ if (-not $QtDir) {
 $windeployqt = Join-Path $QtDir "bin\windeployqt.exe"
 if (-not (Test-Path $windeployqt)) { Fail "no windeployqt at $windeployqt" }
 
-$name  = "AetherOrion-$Version-win64"
+$name  = "AetherSDR-Orion-Windows-$Version-win64"
 $out   = "$BuildDir\package"
 $stage = "$out\$name"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }

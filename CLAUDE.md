@@ -37,7 +37,7 @@ receiver. The fork's own rules come first; the upstream guide follows.
 
 ## Fork pointers
 
-- Remotes: `origin` = github.com/n8mus/AetherOrion (this program's own
+- Remotes: `origin` = github.com/n8mus/AetherSDR-Orion-Windows (this program's own
   repository since 2026-11-05; its `main` is the fork's work),
   `fork` = github.com/n8mus/AetherSDR (the old GitHub fork, kept),
   `upstream` = github.com/ten9876/AetherSDR (merged in from time to time;
