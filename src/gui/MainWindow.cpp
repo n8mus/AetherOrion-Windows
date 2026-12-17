@@ -1057,7 +1057,7 @@ MainWindow::MainWindow(QWidget* parent)
     // call, so this is also the construction point.
     theme::setContainer(statusBar(), QStringLiteral("statusbar"));
 
-    setWindowTitle(QString("AetherSDR for Orion %1  (AetherSDR v%2)")
+    setWindowTitle(QString("AetherSDR-Orion for Windows %1  (AetherSDR v%2)")
                        .arg(QLatin1String(orion::kOrionVersion),
                             QCoreApplication::applicationVersion()));
     setWindowIcon(QIcon(":/icon.png"));

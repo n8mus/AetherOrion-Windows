@@ -268,7 +268,7 @@ TitleBar::TitleBar(QWidget* parent)
 
     // The window is frameless, so the version has to be on this bar.
     auto* orionVersion = new QLabel(QLatin1String(orion::kOrionVersion), this);
-    orionVersion->setToolTip(QStringLiteral("AetherSDR for Ten-Tec Orion"));
+    orionVersion->setToolTip(QStringLiteral("AetherSDR-Orion for Windows"));
     orionVersion->setStyleSheet(QStringLiteral(
         "QLabel { color: #c8d8e8; font-weight: bold; background: transparent; }"));
     markDragHandle(orionVersion);
