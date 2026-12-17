@@ -20,7 +20,7 @@ Not affiliated with Ten-Tec, SDRplay or the AetherSDR project.
 **[Latest Windows zip](https://github.com/n8mus/AetherSDR-Orion-Windows/releases/latest)**
 (all builds are on the
 [Releases page](https://github.com/n8mus/AetherSDR-Orion-Windows/releases)).
-Extract it to a folder of its own and run `AetherSDR.exe`. Do not run it from
+Extract it to a folder of its own and run `AetherSDR-Orion-Windows.exe`. Do not run it from
 inside the zip. Windows may say "Windows protected your PC" because the
 program is not code-signed: click **More info**, then **Run anyway**.
 

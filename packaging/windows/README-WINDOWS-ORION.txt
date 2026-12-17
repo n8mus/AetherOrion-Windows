@@ -10,7 +10,7 @@ INSTALL (Windows 10/11, 64-bit)
  1. Install the SDRplay API/HW driver from https://www.sdrplay.com/api/
     It is proprietary and is not included. Without it the radio still works;
     the panadapter is just empty.
- 2. Extract this zip to a folder of its own and run AetherSDR.exe there.
+ 2. Extract this zip to a folder of its own and run AetherSDR-Orion-Windows.exe there.
     Do not run it from inside the zip.
  3. Windows may say "Windows protected your PC" because the program is not
     signed: click More info, then Run anyway.
@@ -30,7 +30,7 @@ SETTINGS
    Type the COM ports; they apply at the next connect. Blank means off.
  - LP-100A wattmeter: Radio Setup, Peripherals, "LP-100A Meter", serial, pick
    the COM port. Its panel button is labelled LP100.
- - Call list for skimmer and contest: put MASTER.SCP beside AetherSDR.exe or
+ - Call list for skimmer and contest: put MASTER.SCP beside AetherSDR-Orion-Windows.exe or
    in %LOCALAPPDATA%\AetherSDR.
  - Ham Radio Deluxe: if HRD Logbook is on this PC, its contacts are copied
    into this log (Logbook menu switches that off). Logbook window, "Check

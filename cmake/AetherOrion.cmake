@@ -294,3 +294,8 @@ function(aether_orion_patch_setup_page_targets)
         endif()
     endforeach()
 endfunction()
+
+# The Windows program is named for the product, not for upstream.
+if(WIN32 AND TARGET AetherSDR)
+    set_target_properties(AetherSDR PROPERTIES OUTPUT_NAME "AetherSDR-Orion-Windows")
+endif()

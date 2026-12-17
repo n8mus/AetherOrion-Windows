@@ -17,7 +17,7 @@ param(
 $ErrorActionPreference = "Stop"
 function Fail([string]$msg) { Write-Host "PACKAGE: $msg" -ForegroundColor Red; exit 1 }
 
-if (-not (Test-Path "$BuildDir\AetherSDR.exe")) { Fail "build AetherSDR first" }
+if (-not (Test-Path "$BuildDir\AetherSDR-Orion-Windows.exe")) { Fail "build AetherSDR first" }
 if (-not $QtDir) {
     $line = Select-String -Path "$BuildDir\CMakeCache.txt" -Pattern '^Qt6_DIR:[^=]*=(.+)$' | Select-Object -First 1
     if (-not $line) { Fail "Qt6_DIR not in CMakeCache.txt - pass -QtDir" }
@@ -32,7 +32,7 @@ $stage = "$out\$name"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
 New-Item -ItemType Directory -Force -Path $stage | Out-Null
 
-foreach ($f in "AetherSDR.exe", "aether-dv-waveform.exe", "AetherDV.cfg") {
+foreach ($f in "AetherSDR-Orion-Windows.exe", "aether-dv-waveform.exe", "AetherDV.cfg") {
     if (-not (Test-Path "$BuildDir\$f")) { Fail "$f is missing from $BuildDir" }
     Copy-Item "$BuildDir\$f" $stage
 }
@@ -40,7 +40,7 @@ foreach ($f in "AetherSDR.exe", "aether-dv-waveform.exe", "AetherDV.cfg") {
 # windeployqt treats any Qt6* DLL as a Qt module and looks for it in Qt's bin.
 Copy-Item third_party\qtkeychain\bin\qt6keychain.dll (Join-Path $QtDir "bin") -Force
 $env:PATH = "$(Join-Path $QtDir 'bin');$((Resolve-Path third_party\fftw3\bin).Path);$env:PATH"
-& $windeployqt "$stage\AetherSDR.exe" --release --no-translations --no-system-d3d-compiler
+& $windeployqt "$stage\AetherSDR-Orion-Windows.exe" --release --no-translations --no-system-d3d-compiler
 if ($LASTEXITCODE -ne 0) { Fail "windeployqt failed" }
 # SQLite (our log) and ODBC (reading HRD Logbook); the other drivers need
 # client libraries we lack.
