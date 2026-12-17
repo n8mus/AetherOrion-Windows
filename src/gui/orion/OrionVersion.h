@@ -4,5 +4,5 @@
 #pragma once
 
 namespace AetherSDR::orion {
-inline constexpr char kOrionVersion[] = "V0.1.1";
+inline constexpr char kOrionVersion[] = "V0.1.2";
 } // namespace AetherSDR::orion
